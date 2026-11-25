@@ -1,0 +1,53 @@
+
+# =========================
+# Unity
+# =========================
+
+# Generated files and caches
+**/[Ll]ibrary/
+**/[Tt]emp/
+**/[Oo]bj/
+**/[Ll]ogs/
+**/[Mm]emoryCaptures/
+**/[Bb]uild/
+**/[Bb]uilds/
+**/[Ll]ightingData.asset
+**/[Tt]empArtifacts/
+
+# IDE-generated files
+**/[Vv]isualStudio[Cc]onfig/
+**/.vs/
+**/.idea/
+**/*.csproj
+**/*.sln
+**/*.suo
+**/*.user
+**/*.userprefs
+**/*.pidb
+**/*.booproj
+**/*.svclog
+**/*.pdb
+**/*.mdb
+
+# Local editor settings
+**/UserSettings/
+
+# Asset Store tools
+**/Assets/AssetStoreTools*
+
+# =========================
+# TouchDesigner
+# =========================
+
+**/backups/
+**/autosaves/
+**/logs/
+
+# =========================
+# General
+# =========================
+
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
