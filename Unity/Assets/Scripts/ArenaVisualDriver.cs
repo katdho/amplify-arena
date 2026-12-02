@@ -155,8 +155,8 @@ public class ArenaVisualDriver : MonoBehaviour
         float d = p.magnitude;
         float R = waveT * maxRadius;
         float x = (d - R) / Mathf.Max(0.01f, waveWidth);
-        float fade = (1f - waveT);
-        return Mathf.Exp(-0.5f * x * x) * fade * fade;
+        float fade = Mathf.Sqrt(1f - waveT);          // was (1-t)^2: only 1.3% left at the ribbons
+        return Mathf.Exp(-0.5f * x * x) * fade;
     }
 
     void Apply(Renderer r, Color c, float intensity)

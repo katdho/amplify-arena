@@ -72,14 +72,14 @@ public class CrowdOscReceiver : MonoBehaviour
             client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
             client.Client.Bind(new IPEndPoint(IPAddress.Any, port));
             running = true;
-            thread = new Thread(ListenLoop) { IsBackground = true, Name = "EchoChamber OSC" };
+            thread = new Thread(ListenLoop) { IsBackground = true, Name = "Amplify OSC" };
             thread.Start();
-            Debug.Log("[EchoChamber] Listening for OSC on UDP port " + port);
+            Debug.Log("[Amplify] Listening for OSC on UDP port " + port);
         }
         catch (Exception e)
         {
             running = false;
-            Debug.LogWarning("[EchoChamber] Could not open UDP port " + port + ": " + e.Message);
+            Debug.LogWarning("[Amplify] Could not open UDP port " + port + ": " + e.Message);
         }
     }
 
@@ -110,7 +110,7 @@ public class CrowdOscReceiver : MonoBehaviour
             catch (ObjectDisposedException) { break; }
             catch (Exception e)
             {
-                Debug.LogWarning("[EchoChamber] OSC parse error: " + e.Message);
+                Debug.LogWarning("[Amplify] OSC parse error: " + e.Message);
             }
         }
     }

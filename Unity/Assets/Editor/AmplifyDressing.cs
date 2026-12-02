@@ -7,12 +7,12 @@ using UnityEngine;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 
-public static class EchoChamberDressing
+public static class AmplifyDressing
 {
-    const string RootName = "EchoChamber_Arena";
-    const string DressName = "EchoChamber_Dressing";
-    const string MatDir = "Assets/EchoChamber/Materials";
-    const string GenDir = "Assets/EchoChamber/Generated";
+    const string RootName = "Amplify_Arena";
+    const string DressName = "Amplify_Dressing";
+    const string MatDir = "Assets/Amplify/Materials";
+    const string GenDir = "Assets/Amplify/Generated";
 
     [MenuItem("Echo Chamber/Add Audience, Screen and Details")]
     public static void Dress()
@@ -20,12 +20,12 @@ public static class EchoChamberDressing
         var root = GameObject.Find(RootName);
         if (root == null) { Warn("Run  Echo Chamber > Build Arena Scene  first."); return; }
 
-        Transform ctrl = root.transform.Find("EchoChamber_Controller");
+        Transform ctrl = root.transform.Find("Amplify_Controller");
         ArenaVisualDriver driver = ctrl != null ? ctrl.GetComponent<ArenaVisualDriver>() : null;
         CrowdOscReceiver receiver = ctrl != null ? ctrl.GetComponent<CrowdOscReceiver>() : null;
         if (driver == null || receiver == null || driver.zones == null || driver.zones.Length < 4)
         {
-            Warn("EchoChamber_Controller (driver with 4 zones) was not found. Re-run Build Arena Scene.");
+            Warn("Amplify_Controller (driver with 4 zones) was not found. Re-run Build Arena Scene.");
             return;
         }
         if (Shader.Find("Universal Render Pipeline/Lit") == null)
@@ -225,7 +225,7 @@ public static class EchoChamberDressing
         AssetDatabase.SaveAssets();
         EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
         Selection.activeGameObject = dress.gameObject;
-        Debug.Log("[EchoChamber] Added audience, jumbotron, truss and LED trim. Press Play to see the crowd. Save the scene.");
+        Debug.Log("[Amplify] Added audience, jumbotron, truss and LED trim. Press Play to see the crowd. Save the scene.");
     }
 
     [MenuItem("Echo Chamber/Remove Audience, Screen and Details")]

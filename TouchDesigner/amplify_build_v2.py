@@ -37,7 +37,7 @@ ROOT_PATH    = '/project1'
 COMP_NAME    = 'amplify'
 OSC_HOST     = '127.0.0.1'
 OSC_PORT     = 7000
-CROWD_FILE   = r'C:/full/path/crowd_loop.wav'      # (empty -> starts in Synthetic mode)
+CROWD_FILE   = 'C:\Users\kathy\Documents\51365_CTS\amplify-arena\TouchDesigner\crowd_loop.wav'      # (empty -> starts in Synthetic mode)
 SECTION_FILES = ['', '', '', '']     # optional: one recording per section A..D (Section Source = Files)
 RES_MAIN     = (1280, 720)
 RES_RAMP     = (160, 1280)

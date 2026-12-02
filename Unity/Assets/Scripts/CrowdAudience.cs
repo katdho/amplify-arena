@@ -33,6 +33,7 @@ public class CrowdAudience : MonoBehaviour
     public float baseBob = 0.04f;
     public float levelBob = 0.45f;
     public float peakBob = 0.5f;
+    public float lowBob = 0.3f;      // /crowd/low (stomps) adds to the hop height
     public float smoothingTime = 0.15f;
 
     ParticleSystem ps;
@@ -151,6 +152,7 @@ public class CrowdAudience : MonoBehaviour
             secLevel[s] = Mathf.Lerp(secLevel[s], lv, a);
         }
         float peak = crowd != null ? crowd.peak : 0f;
+        float low = crowd != null ? crowd.low : 0f;
         float t = Time.time;
 
         for (int i = 0; i < total; i++)
@@ -158,7 +160,7 @@ public class CrowdAudience : MonoBehaviour
             int s = sector[i];
             float lvl = secLevel[s];
 
-            float amp = baseBob + levelBob * lvl + peakBob * peak;
+            float amp = baseBob + levelBob * lvl + peakBob * peak + lowBob * low;
             float hop = Mathf.Abs(Mathf.Sin(t * bobSpeed * speed[i] + phase[i]));   // |sin| = repeated hops
             parts[i].position = basePos[i] + new Vector3(0f, hop * amp, 0f);
 

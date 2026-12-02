@@ -8,11 +8,11 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 
-public static class EchoChamberBuilder
+public static class AmplifyBuilder
 {
-    const string RootName = "EchoChamber_Arena";
-    const string MatDir = "Assets/EchoChamber/Materials";
-    const string GenDir = "Assets/EchoChamber/Generated";
+    const string RootName = "Amplify_Arena";
+    const string MatDir = "Assets/Amplify/Materials";
+    const string GenDir = "Assets/Amplify/Generated";
 
     // ------------------------------------------------------------------ menu items
 
@@ -203,7 +203,7 @@ public static class EchoChamberBuilder
         BuildVolume(root.transform);
 
         // ---------------- controller: receiver + driver ----------------
-        var ctrl = new GameObject("EchoChamber_Controller");
+        var ctrl = new GameObject("Amplify_Controller");
         ctrl.transform.SetParent(root.transform, false);
         var receiver = ctrl.AddComponent<CrowdOscReceiver>();
         var driver = ctrl.AddComponent<ArenaVisualDriver>();
@@ -234,7 +234,7 @@ public static class EchoChamberBuilder
         AssetDatabase.SaveAssets();
         EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
         Selection.activeGameObject = root;
-        Debug.Log("[EchoChamber] Arena built. Press Play. (With no OSC input, simulated crowd data drives it.) " +
+        Debug.Log("[Amplify] Arena built. Press Play. (With no OSC input, simulated crowd data drives it.) " +
                   "Save the scene with Ctrl/Cmd+S.");
     }
 
@@ -252,7 +252,7 @@ public static class EchoChamberBuilder
     [MenuItem("Echo Chamber/Trigger Test Shockwave (Play Mode)")]
     public static void TestShockwave()
     {
-        if (!Application.isPlaying) { Debug.LogWarning("[EchoChamber] Enter Play mode first."); return; }
+        if (!Application.isPlaying) { Debug.LogWarning("[Amplify] Enter Play mode first."); return; }
         var d = Object.FindAnyObjectByType<ArenaVisualDriver>();
         if (d != null) d.TriggerShockwave();
     }
@@ -266,7 +266,7 @@ public static class EchoChamberBuilder
         var vol = volGO.AddComponent<Volume>();
         vol.isGlobal = true;
 
-        string path = GenDir + "/EchoChamber_PostFX.asset";
+        string path = GenDir + "/Amplify_PostFX.asset";
         AssetDatabase.DeleteAsset(path);
         var profile = ScriptableObject.CreateInstance<VolumeProfile>();
         AssetDatabase.CreateAsset(profile, path);
