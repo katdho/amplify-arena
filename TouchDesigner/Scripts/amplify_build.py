@@ -29,6 +29,8 @@ WHAT IT BUILDS  (/project1/amplify)
 OSC CONTRACT (matches CrowdOscReceiver.cs in the Unity project, UDP 127.0.0.1:7000)
   /crowd/level /crowd/low /crowd/mid /crowd/high /crowd/peak /crowd/mood
   /sectionA/level /sectionB/level /sectionC/level /sectionD/level
+  /crowd/arc /crowd/energy /crowd/finale
+  /crowd/stage   0 none, 1 IDLE, 2 BUILD, 3 PEAK, 4 RESOLVE, 5 FINALE   (v3)
   (Renaming the Unity project or its C# classes does not change these addresses.)
 """
 
@@ -37,12 +39,12 @@ ROOT_PATH    = '/project1'
 COMP_NAME    = 'amplify'
 OSC_HOST     = '127.0.0.1'
 OSC_PORT     = 7000
-CROWD_FILE   = 'C:\Users\kathy\Documents\51365_CTS\amplify-arena\TouchDesigner\crowd_loop.wav'      # (empty -> starts in Synthetic mode)
+CROWD_FILE   = r'C:\Users\kathy\Documents\51365_CTS\amplify-arena\TouchDesigner\crowd_loop.wav'      # (empty -> starts in Synthetic mode)
 SECTION_FILES = ['', '', '', '']     # optional: one recording per section A..D (Section Source = Files)
-RES_MAIN     = (1920, 1080)
-RES_RAMP     = (2048, 256)
-RES_RIBBON   = (4096, 128)
-ENABLE_SPOUT = False                 # also create Syphon/Spout Out TOPs (Unity needs KlakSpout/KlakSyphon to read them)
+RES_MAIN     = (1280, 720)
+RES_RAMP     = (160, 1280)
+RES_RIBBON   = (1280, 64)
+ENABLE_SPOUT = True                 # also create Syphon/Spout Out TOPs (Unity needs KlakSpout/KlakSyphon to read them)
 # ===================================================================
 
 WARN = []
@@ -140,13 +142,15 @@ from collections import deque
 COMP_PATH = '__COMP_PATH__'
 
 CHANNELS = ['level', 'low', 'mid', 'high', 'peak', 'mood', 'energy', 'phase', 'arc',
-            'secA', 'secB', 'secC', 'secD', 'time']
+            'secA', 'secB', 'secC', 'secD', 'time', 'finale', 'stage']
 
 OSC_MAP = {
     'level': '/crowd/level', 'low': '/crowd/low', 'mid': '/crowd/mid', 'high': '/crowd/high',
     'peak': '/crowd/peak', 'mood': '/crowd/mood',
     'secA': '/sectionA/level', 'secB': '/sectionB/level',
     'secC': '/sectionC/level', 'secD': '/sectionD/level',
+    'finale': '/crowd/finale', 'arc': '/crowd/arc', 'energy': '/crowd/energy',
+    'stage': '/crowd/stage',
 }
 
 BAND_OPS = (('level', 'rms_level'), ('low', 'rms_low'), ('mid', 'rms_mid'), ('high', 'rms_high'))
@@ -219,11 +223,17 @@ def startbreak():
     comp = op(COMP_PATH)
     if comp is not None:
         comp.par.Arcenable = True          # pressing Start Break should just work
+        comp.par.Moodmode = 'arc'          # heel during BUILD (boo), babyface from PEAK. Press H / G / M / N afterwards to override
+        comp.par.Mastergain = max(1.0, float(comp.par.Mastergain.eval()))   # full strength for the break
     S['arc_t0'] = now_t()
     S['arc_phase'] = 'idle'
     S['next_wave'] = 0.0
     S['next_boost'] = 0.0
     S['boost_idx'] = 0
+    try:
+        comp.op('audio_file').par.cuepulse.pulse()   # restart the 75 s crowd loop in sync with the arc
+    except Exception as e:
+        print('[AMPLIFY] audio cue skipped: ' + repr(e))
 
 
 def boost(i):
@@ -438,6 +448,17 @@ def step():
         heavy = low + 0.5 * mid         # boos are low and dull
         ratio = bright / (bright + heavy + 1e-4)
         tgt, mtau = clamp01(0.5 + (ratio - 0.5) * 3.0), 1.2
+    elif mode == 'arc':
+        # follows the break: heel (boo) while BUILD runs, babyface for PEAK / RESOLVE / after the break.
+        # Before the break (off, armed, idle) it holds the Mood slider value.
+        ph = S['arc_phase']
+        if ph == 'build':
+            tgt = 0.0
+        elif ph in ('peak', 'resolve', 'done'):
+            tgt = 1.0
+        else:
+            tgt = float(P.Mood.eval())
+        mtau = 0.8
     else:
         per = max(4.0, float(P.Moodperiod.eval()))
         tgt, mtau = (1.0 if (T % per) < per * 0.5 else 0.0), 1.0
@@ -487,10 +508,12 @@ def step():
 
     # ---- 8. outputs ----
     S['phase'] = (S['phase'] + dt * (0.15 + 0.9 * high + 0.3 * lvl) * float(P.Speed.eval())) % 10000.0
+    STAGE_IDS = {'off': 0, 'armed': 0, 'done': 0, 'idle': 1, 'build': 2, 'peak': 3, 'resolve': 4}
+    stage = 5.0 if fin > 0.5 else float(STAGE_IDS.get(S['arc_phase'], 0))
     out = {
         'level': clamp01(lvl * gain * master), 'low': low, 'mid': mid, 'high': high,
         'peak': S['peak'], 'mood': mood_out, 'energy': energy, 'phase': S['phase'], 'arc': gain,
-        'secA': secs[0], 'secB': secs[1], 'secC': secs[2], 'secD': secs[3], 'time': T,
+        'secA': secs[0], 'secB': secs[1], 'secC': secs[2], 'secD': secs[3], 'time': T, 'finale': fin, 'stage': stage,
     }
     S['out'] = out
 
@@ -523,11 +546,11 @@ def step():
                 'level    : %.2f   low %.2f  mid %.2f  high %.2f\n'
                 'energy   : %.2f   baseline %.2f   (peak fires at %.2f)\n'
                 'peak     : %.2f   mood %.2f\n'
-                'break arc: %s   gain %.2f   finale %.2f\n'
+                'break arc: %s   gain %.2f   finale %.2f   stage %d\n'
                 'sections : [%s]  A %.2f  B %.2f  C %.2f  D %.2f\n'
                 'osc      : %s -> %s:%s'
             ) % (src, S['info'], out['level'], low, mid, high, energy, S['baseline'], thr,
-                 out['peak'], out['mood'], S['arc_phase'], gain, fin,
+                 out['peak'], out['mood'], S['arc_phase'], gain, fin, int(stage),
                  secsrc, secs[0], secs[1], secs[2], secs[3],
                  'ON' if bool(P.Oscactive.eval()) else 'off', P.Oscaddress.eval(), P.Oscport.eval())
 
@@ -570,6 +593,8 @@ KEYS_SRC = r'''
 # Keyboard shortcuts (TouchDesigner window must have focus)
 #   SPACE fire shockwave   B start break   F toggle finale   1-4 boost section A-D
 #   H heel (mood 0)        G babyface (mood 1)                 M back to mood-from-audio
+#   N mood follows the break arc (Start Break also sets this)
+#   T toggle file / live mic (speakers muted while mic is live)
 def onKey(dat, key, character, *args, **kwargs):
     state = kwargs.get('state', args[9] if len(args) > 9 else True)
     if not state:
@@ -593,6 +618,12 @@ def onKey(dat, key, character, *args, **kwargs):
         comp.par.Mood = 1.0
     elif k == 'm':
         comp.par.Moodmode = 'audio'
+    elif k == 'n':
+        comp.par.Moodmode = 'arc'
+    elif k == 't':
+        mic = str(comp.par.Source.eval()) != 'mic'
+        comp.par.Source = 'mic' if mic else 'file'
+        comp.par.Monitor = not mic      # mute speakers while the mic is live, or it feeds back
     return
 '''
 
@@ -609,7 +640,7 @@ README_SRC = r'''AMPLIFY - quick start
    Build and Peak. Boost A..D (keys 1-4) does it by hand. For real per-section audio, set
    Section Source = Files.
 8. Debug: enable 'Mirror OSC to Port+1' and run  python osc_monitor.py  (listens on 7001).
-Keys: SPACE wave  B break  F finale  1-4 boost  H heel  G babyface  M mood-from-audio
+Keys: SPACE wave  B break  F finale  1-4 boost  H heel  G babyface  M mood-from-audio  N mood-follows-break  T file/mic
 Views: out_main / out_ramp / out_ribbon are the finished textures.
 '''
 
@@ -654,7 +685,7 @@ vec3 palette(float mood, float t){
 GLSL_UNIFORMS = r'''
 uniform vec4 uCrowd;   // level, low, mid, high
 uniform vec4 uState;   // peak, mood, energy, phase
-uniform vec4 uTime;    // time, arc, trails, unused
+uniform vec4 uTime;    // time, arc, trails, safe (1 = flicker safe mode)
 out vec4 fragColor;
 '''
 
@@ -666,11 +697,12 @@ void main(){
     float lvl = uCrowd.x, low = uCrowd.y, mid = uCrowd.z, high = uCrowd.w;
     float peak = uState.x, mood = uState.y, energy = uState.z, ph = uState.w;
     float T = uTime.x, trails = uTime.z;
-    float glitch = 1.0 - mood;
+    float safe = uTime.w;
+    float glitch = (1.0 - mood) * (1.0 - 0.5 * safe);
 
     // heel glitch: row tearing
     float row = floor(uv.y * 48.0);
-    float tick = floor(T * 14.0);
+    float tick = floor(T * mix(14.0, 6.0, safe));
     float rh = hash21(vec2(row, tick));
     float gate = step(0.93 - 0.30 * glitch * (0.3 + lvl), rh) * glitch;
     vec2 guv = uv;
@@ -699,7 +731,7 @@ void main(){
 
     // heel look: channel swaps + scanline flicker
     col = mix(col, col.gbr, gate * 0.7);
-    col *= 1.0 - glitch * 0.18 * step(0.5, fract(uv.y * 160.0 + T * 25.0));
+    col *= 1.0 - glitch * 0.18 * step(0.5, fract(uv.y * 160.0 + T * mix(25.0, 8.0, safe)));
 
     // light trails (feedback loop in input 0)
     vec2 fuv = (uv - 0.5) * 0.996 + 0.5;
@@ -712,20 +744,21 @@ void main(){
 
 GLSL_RAMP = GLSL_UNIFORMS + GLSL_COMMON + r'''
 void main(){
-    // x: 0 = ring end of the ramp, 1 = stage end.   y: across the ramp
-    vec2 uv = vUV.st;
+    // portrait texture: v runs along the ramp, u across it
+    vec2 uv = vec2(vUV.t, vUV.s);
     float lvl = uCrowd.x, low = uCrowd.y, mid = uCrowd.z, high = uCrowd.w;
     float peak = uState.x, mood = uState.y, energy = uState.z, ph = uState.w;
     float T = uTime.x;
-    float glitch = 1.0 - mood;
+    float safe = uTime.w;
+    float glitch = (1.0 - mood) * (1.0 - 0.5 * safe);
 
-    float tick = floor(T * 14.0);
+    float tick = floor(T * mix(14.0, 6.0, safe));
     float gate = step(0.90 - 0.25 * glitch * (0.3 + lvl), hash21(vec2(floor(uv.x * 30.0), tick))) * glitch;
     float x = uv.x + gate * 0.06;
 
     float cells = 48.0;
     float chase = smoothstep(0.55, 1.0, 0.5 + 0.5 * sin((x * cells - ph * 4.0) * 1.5707963));
-    float rail = smoothstep(0.14, 0.0, min(uv.y, 1.0 - uv.y));
+    float rail = (1.0 - smoothstep(0.0, 0.14, min(uv.y, 1.0 - uv.y)));
     float nz = fbm(vec2(x * 12.0 - ph * 0.8, uv.y * 3.0));
     vec3 base = palette(mood, clamp(nz + 0.35 * high, 0.0, 1.0));
 
@@ -776,7 +809,7 @@ void main(){
     vec3 tint = mix(palette(mood, clamp(hn + 0.3 * high, 0.0, 1.0)), TINT[s], 0.55);
     vec3 col = tint * bar * (0.6 + 1.8 * sl) + tint * 0.05;
 
-    float divider = smoothstep(0.004, 0.0, min(lx, 1.0 - lx));
+    float divider = (1.0 - smoothstep(0.0, 0.004, min(lx, 1.0 - lx)));
     col += vec3(0.4) * divider;
     col *= 1.0 + isLead * 0.35 * (0.5 + 0.5 * sin(T * 6.0));       // leading section pulses
     col += tint * pow(peak, 3.0) * 0.4;                              // shockwave flash
@@ -834,9 +867,10 @@ def build():
     ptoggle(pg, 'Monitor', 'Hear Audio', True)
     pfloat(pg, 'Monitorvol', 'Monitor Volume', 0.8, 0.0, 1.0)
     pfloat(pg, 'Sensitivity', 'Sensitivity', 1.0, 0.1, 3.0)
-    pfloat(pg, 'Mastergain', 'Master Gain', 1.0, 0.0, 1.5)
+    pfloat(pg, 'Mastergain', 'Master Gain', 0.4, 0.0, 1.5)      # 0.4 = quiet pre-break look; set 1.0 before Start Break
     pfloat(pg, 'Speed', 'Animation Speed', 1.0, 0.0, 4.0)
     pfloat(pg, 'Trails', 'Light Trails', 0.90, 0.0, 0.98)
+    ptoggle(pg, 'Safemode', 'Flicker Safe Mode', False)
 
     pe = comp.appendCustomPage('Events')
     pfloat(pe, 'Energygain', 'Energy Gain', 2.5, 0.5, 8.0)
@@ -845,8 +879,9 @@ def build():
     pfloat(pe, 'Peakcooldown', 'Peak Cooldown (s)', 3.0, 0.5, 15.0)
     pfloat(pe, 'Peakdecay', 'Shockwave Length (s)', 1.2, 0.3, 4.0)     # 1.2 s = Unity's shockwave duration
     pe.appendPulse('Firewave', label='Fire Shockwave')
-    pmenu(pe, 'Moodmode', 'Mood Mode', ['manual', 'audio', 'cycle'],
-          ['Manual slider', 'From audio (cheer vs boo)', 'Cycle babyface/heel'], 'manual')
+    pmenu(pe, 'Moodmode', 'Mood Mode', ['manual', 'audio', 'cycle', 'arc'],
+          ['Manual slider', 'From audio (cheer vs boo)', 'Cycle babyface/heel',
+           'Follow break (heel in build, babyface in peak)'], 'manual')
     pfloat(pe, 'Mood', 'Mood (0 heel - 1 babyface)', 1.0, 0.0, 1.0)
     pfloat(pe, 'Moodperiod', 'Cycle Period (s)', 20.0, 4.0, 120.0)
 
@@ -945,7 +980,7 @@ def build():
     # ------------------------------------------------ values CHOP
     vals = mk(constantCHOP, 'out_vals', 200, 225)
     chans = ['level', 'low', 'mid', 'high', 'peak', 'mood', 'energy', 'phase', 'arc',
-             'secA', 'secB', 'secC', 'secD', 'time']
+             'secA', 'secB', 'secC', 'secD', 'time', 'finale', 'stage']
     for (pn, pv), n in zip(const_pars(vals, len(chans)), chans):
         if pn is None or pv is None:
             warn('out_vals: could not find name/value parameters for channel "%s"' % n)
@@ -1028,7 +1063,7 @@ def build():
         setmenu(g, 'format', 'rgba16float', '16float', '16')
         set_uniform(g, 0, 'uCrowd', [CH % 'level', CH % 'low', CH % 'mid', CH % 'high'])
         set_uniform(g, 1, 'uState', [CH % 'peak', CH % 'mood', CH % 'energy', CH % 'phase'])
-        set_uniform(g, 2, 'uTime', ['absTime.seconds', CH % 'arc', "parent().par.Trails", '0'])
+        set_uniform(g, 2, 'uTime', ['absTime.seconds', CH % 'arc', "parent().par.Trails", "1 if parent().par.Safemode else 0"])
         if with_sections:
             set_uniform(g, 3, 'uSec', [CH % 'secA', CH % 'secB', CH % 'secC', CH % 'secD'])
         return g

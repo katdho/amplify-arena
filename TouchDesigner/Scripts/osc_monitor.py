@@ -1,8 +1,8 @@
 """
 AMPLIFY OSC monitor  -  check what TouchDesigner is sending, without Unity.
 Usage:
-    python osc_monitor.py            # listens on UDP 7001 (TD 'Mirror OSC to Port+1')
-    python osc_monitor.py 7000       # listen on Unity's port instead (close Unity first)
+    python osc_monitor_v2.py         # listens on UDP 7001 (TD 'Mirror OSC to Port+1')
+    python osc_monitor_v2.py 7000       # listen on Unity's port instead (close Unity first)
 No libraries needed. Prints one live line per address, refreshed ~10x per second.
 """
 import socket
@@ -12,7 +12,8 @@ import time
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 7001
 EXPECTED = ['/crowd/level', '/crowd/low', '/crowd/mid', '/crowd/high', '/crowd/peak', '/crowd/mood',
             '/sectionA/level', '/sectionB/level', '/sectionC/level', '/sectionD/level',
-            '/crowd/finale', '/crowd/arc', '/crowd/energy']
+            '/crowd/finale', '/crowd/arc', '/crowd/energy', '/crowd/stage']
+STAGE_NAMES = ['none', 'IDLE', 'BUILD', 'PEAK', 'RESOLVE', 'FINALE']
 def read_str(data, i):
     end = data.index(b'\0', i)
     s = data[i:end].decode('utf-8', 'replace')
@@ -63,7 +64,13 @@ def main():
             lines = ['packets/s %.0f' % rate]
             for a in EXPECTED:
                 v = vals.get(a)
-                lines.append('%-17s %s' % (a, 'MISSING' if v is None else '%5.2f %s' % (v, bar(v))))
+                if v is None:
+                    lines.append('%-17s MISSING' % a)
+                elif a == '/crowd/stage':
+                    k = max(0, min(5, int(round(v))))
+                    lines.append('%-17s %5d %s  %s' % (a, k, bar(k / 5.0), STAGE_NAMES[k]))
+                else:
+                    lines.append('%-17s %5.2f %s' % (a, v, bar(v)))
             extra = sorted(set(vals) - set(EXPECTED))
             if extra:
                 lines.append('unexpected: ' + ', '.join(extra))
