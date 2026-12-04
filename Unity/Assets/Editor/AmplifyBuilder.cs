@@ -16,13 +16,13 @@ public static class AmplifyBuilder
 
     // ------------------------------------------------------------------ menu items
 
-    [MenuItem("Echo Chamber/Build Arena Scene")]
+    [MenuItem("AMPLIFY/1. Build Arena Scene")]
     public static void Build()
     {
         Shader lit = Shader.Find("Universal Render Pipeline/Lit");
         if (lit == null)
         {
-            EditorUtility.DisplayDialog("Echo Chamber",
+            EditorUtility.DisplayDialog("AMPLIFY",
                 "The URP Lit shader was not found.\nCreate the project from the 'Universal 3D' template.", "OK");
             return;
         }
@@ -34,7 +34,7 @@ public static class AmplifyBuilder
         EnsureFolder(GenDir);
 
         var root = new GameObject(RootName);
-        Undo.RegisterCreatedObjectUndo(root, "Build Echo Chamber");
+        Undo.RegisterCreatedObjectUndo(root, "Build AMPLIFY");
 
         // ---------------- materials ----------------
         Material dark = MakeMat("Arena_Dark", new Color(0.04f, 0.04f, 0.05f), Color.black, false);
@@ -56,7 +56,8 @@ public static class AmplifyBuilder
         ringRoot.SetParent(root.transform, false);
 
         Prim(PrimitiveType.Cube, "RingPlatform", ringRoot, new Vector3(0, 0.6f, 0), new Vector3(8f, 1.2f, 8f), Quaternion.identity, dark);
-        Prim(PrimitiveType.Cube, "RingCanvas", ringRoot, new Vector3(0, 1.25f, 0), new Vector3(6f, 0.1f, 6f), Quaternion.identity, dark);
+        Prim(PrimitiveType.Cube, "RingCanvas", ringRoot, new Vector3(0, 1.25f, 0), new Vector3(6f, 0.1f, 6f), Quaternion.identity,
+            MakeMat("Arena_Canvas", new Color(0.4f, 0.4f, 0.42f), Color.black, false));   // light grey mat, like a real WWE ring
 
         var surfaces = new List<Renderer>();
 
@@ -238,7 +239,7 @@ public static class AmplifyBuilder
                   "Save the scene with Ctrl/Cmd+S.");
     }
 
-    [MenuItem("Echo Chamber/Remove Arena")]
+    [MenuItem("AMPLIFY/Remove/Arena")]
     public static void Remove()
     {
         var old = GameObject.Find(RootName);
@@ -249,7 +250,7 @@ public static class AmplifyBuilder
         }
     }
 
-    [MenuItem("Echo Chamber/Trigger Test Shockwave (Play Mode)")]
+    [MenuItem("AMPLIFY/Trigger Test Shockwave (Play Mode)")]
     public static void TestShockwave()
     {
         if (!Application.isPlaying) { Debug.LogWarning("[Amplify] Enter Play mode first."); return; }
