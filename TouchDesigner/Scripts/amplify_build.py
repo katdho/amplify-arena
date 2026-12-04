@@ -34,20 +34,17 @@ OSC CONTRACT (matches CrowdOscReceiver.cs in the Unity project, UDP 127.0.0.1:70
   (Renaming the Unity project or its C# classes does not change these addresses.)
 """
 import os
-# =============================================================== CONFIG
+
 ROOT_PATH    = '/project1'
 COMP_NAME    = 'amplify'
 OSC_HOST     = '127.0.0.1'
 OSC_PORT     = 7000
-HERE = os.path.dirname(os.path.abspath(__file__))
-CROWD_FILE = os.path.join(HERE, "actual_crowd_loop.wav")
+CROWD_FILE = os.path.join(project.folder, "actual_crowd_loop.wav")
 SECTION_FILES = ['', '', '', '']     
 RES_MAIN     = (1280, 720)
 RES_RAMP     = (160, 1280)
 RES_RIBBON   = (1280, 64)
-ENABLE_SPOUT = True                 # also create Syphon/Spout Out TOPs (Unity needs KlakSpout/KlakSyphon to read them)
-# ===================================================================
-
+ENABLE_SPOUT = True                 
 WARN = []
 
 
@@ -136,6 +133,7 @@ ENGINE_SRC = r'''
 #   audio -> bands -> adaptive baseline -> peak/shockwave -> mood -> break arc
 #         -> finale -> 4 competing sections -> out_vals CHOP -> OSC
 # ===========================================================================
+
 import math
 import time
 from collections import deque
