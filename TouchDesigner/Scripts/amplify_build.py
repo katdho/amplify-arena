@@ -33,14 +33,15 @@ OSC CONTRACT (matches CrowdOscReceiver.cs in the Unity project, UDP 127.0.0.1:70
   /crowd/stage   0 none, 1 IDLE, 2 BUILD, 3 PEAK, 4 RESOLVE, 5 FINALE   (v3)
   (Renaming the Unity project or its C# classes does not change these addresses.)
 """
-
+import os
 # =============================================================== CONFIG
 ROOT_PATH    = '/project1'
 COMP_NAME    = 'amplify'
 OSC_HOST     = '127.0.0.1'
 OSC_PORT     = 7000
-CROWD_FILE   = r'C:\Users\kathy\Documents\51365_CTS\amplify-arena\TouchDesigner\crowd_loop.wav'      # (empty -> starts in Synthetic mode)
-SECTION_FILES = ['', '', '', '']     # optional: one recording per section A..D (Section Source = Files)
+HERE = os.path.dirname(os.path.abspath(__file__))
+CROWD_FILE = os.path.join(HERE, "actual_crowd_loop.wav")
+SECTION_FILES = ['', '', '', '']     
 RES_MAIN     = (1280, 720)
 RES_RAMP     = (160, 1280)
 RES_RIBBON   = (1280, 64)

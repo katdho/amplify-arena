@@ -1,7 +1,7 @@
 """
 make_crowd_loop.py  -  renders a 75 s crowd loop shaped to the AMPLIFY break arc.
 
-Phases (fractions of BREAK_LEN, same as amplify_build_v3.py):
+Phases (fractions of BREAK_LEN, same as amplify_build.py):
     IDLE     0 - 10 %     0.0 -  7.5 s   murmur only
     BUILD   10 - 45 %     7.5 - 33.75 s  boo from 8 s, stomps start, cheer rises under the end
     PEAK    45 - 80 %    33.75 - 60.0 s  strong cheering, stomps, second swell near 50 s
@@ -26,15 +26,20 @@ import numpy as np
 from scipy.signal import resample_poly
 from math import gcd
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-BED_FILE   = '497700__syntaxseed__fight-arena-5.wav'
-BOO_FILE   = '25270__freesound__to_be_booed2_ses1.wav'
-CHEER_FILE = '481782__gregorquendel__crowd-cheering-strong-cheering-and-strong-rhythmic-cheering.wav'
-OUT_FILE   = 'crowd_loop_v2.wav'
+import os
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ASSETS_DIR = os.path.join(HERE, "Assets")
+
+BED_FILE   = os.path.join(ASSETS_DIR, "497700__syntaxseed__fight-arena-5.wav")
+BOO_FILE   = os.path.join(ASSETS_DIR, "25270__freesound__to_be_booed2_ses1.wav")
+CHEER_FILE = os.path.join(ASSETS_DIR, "481782__gregorquendel__crowd-cheering-strong-cheering-and-strong-rhythmic-cheering.wav")
+
+OUT_FILE   = os.path.join(HERE, "actual_crowd_loop.wav")
 
 SR        = 44100
 BREAK_LEN = 75.0
-NORM_RMS  = 0.25          # every clip is normalised to this RMS (about -12 dBFS) before the dB tables apply
+NORM_RMS  = 0.25         
 STOMPS    = True
 SEED      = 7
 
