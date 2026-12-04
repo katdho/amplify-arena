@@ -253,7 +253,7 @@ public class AmplifyHud : MonoBehaviour
         winGO.SetActive(false);
 
         // NO OSC warning, top left
-        var no = NewRect("NoOsc", root.transform, new Vector2(0f, 1f), new Vector2(40f, -40f), new Vector2(240f, 40f), false, new Vector2(0f, 1f));
+        var no = NewRect("NoOsc", root.transform, new Vector2(0f, 1f), new Vector2(40f, -230f), new Vector2(240f, 40f), false, new Vector2(0f, 1f));
         noOscGO = no.gameObject;
         var dot = NewRect("Dot", no, new Vector2(0f, 0.5f), new Vector2(0f, 0f), new Vector2(22f, 22f), false, new Vector2(0f, 0.5f));
         var dotImg = dot.gameObject.AddComponent<Image>();

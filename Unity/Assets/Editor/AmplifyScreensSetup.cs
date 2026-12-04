@@ -187,6 +187,12 @@ public static class AmplifyScreensSetup
 
         BuildFigures(root, receiver);
         UpdateCameraRig();
+
+        // ring light: Ring Spot + apron / skirt LEDs follow crowd energy and the break phase
+        var ctrl = root.Find("Amplify_Controller");
+        if (ctrl != null && ctrl.GetComponent<RingPulse>() == null) ctrl.gameObject.AddComponent<RingPulse>();
+        // top-left phase banner (COMMERCIAL IN / BREAK / OUT, match time) for both views
+        if (ctrl != null && ctrl.GetComponent<AmplifyPhaseBanner>() == null) ctrl.gameObject.AddComponent<AmplifyPhaseBanner>();
     }
 
     // The rig's presets are saved in the scene, so new defaults in code would not reach it: set them here.

@@ -50,6 +50,35 @@ public static class AmplifyShow
 
     public static bool InBreak(int stage) => stage >= BreakIn && stage <= Countdown;
 
+    // ------------------------------------------------------------------ match clock
+    // Counts UP while the match is live (LIVE, FINALE) and pauses for the commercial break, like the
+    // in-ring action does. Shared, so the jumbotron and the phase banner always show the same time.
+    static float matchSeconds;
+    static int matchFrame = -1;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStatics() { matchSeconds = 0f; matchFrame = -1; }
+
+    public static void SetMatchSeconds(float s) { matchSeconds = Mathf.Max(0f, s); }
+
+    public static float MatchSeconds(CrowdOscReceiver rx)
+    {
+        if (Time.frameCount != matchFrame)
+        {
+            matchFrame = Time.frameCount;
+            int st = Stage(rx);
+            if (st == Live || st == Finale) matchSeconds += Time.deltaTime;
+        }
+        return matchSeconds;
+    }
+
+    /// <summary>"12:04" style elapsed clock (rounds down).</summary>
+    public static string ClockUp(float seconds)
+    {
+        int s = Mathf.FloorToInt(Mathf.Max(0f, seconds));
+        return (s / 60) + ":" + (s % 60).ToString("00");
+    }
+
     /// <summary>"1:05" style clock, rounding up so it reads 0:01 until the cue.</summary>
     public static string Clock(float seconds)
     {

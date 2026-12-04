@@ -28,6 +28,10 @@ public class AmplifyScreenGraphics : MonoBehaviour
     public int uiLayer = 5;                         // Unity's built-in "UI" layer
     public Vector3 rigOrigin = new Vector3(0f, -500f, 0f);
 
+    [Header("Match clock (left panel, under MATCH IN PROGRESS)")]
+    [Tooltip("Where the match clock starts, seconds. It counts up during the match and pauses for the break.")]
+    public float matchClockStartsAt = 0f;
+
     [Header("Meters")]
     public float barSmoothing = 0.25f;
     [Tooltip("A section only counts as leading above this share (0.25 = perfectly even).")]
@@ -37,7 +41,7 @@ public class AmplifyScreenGraphics : MonoBehaviour
 
     Font font;
     // left panel
-    Text stageText, clockText, bigCountText, promptText, winText, liveText, sandboxTag;
+    Text stageText, clockText, bigCountText, promptText, winText, liveText, sandboxTag, matchClockText;
     Image topBar, liveDot, countRing;
     // right panel
     Text camLabelText;
@@ -50,6 +54,7 @@ public class AmplifyScreenGraphics : MonoBehaviour
     void Start()
     {
         if (rx == null) rx = FindAnyObjectByType<CrowdOscReceiver>();
+        AmplifyShow.SetMatchSeconds(matchClockStartsAt);
         if (energyCam == null) energyCam = FindAnyObjectByType<EnergyCamDirector>();
         font = AmplifyShow.DisplayFont();
 
@@ -91,6 +96,10 @@ public class AmplifyScreenGraphics : MonoBehaviour
         liveDot.color = new Color(AmplifyShow.Red.r, AmplifyShow.Red.g, AmplifyShow.Red.b, 0.55f + 0.45f * Mathf.Sin(t * 4f));
         if (live) liveText.text = "MATCH IN PROGRESS";
         if (stage == AmplifyShow.Finale) { liveText.gameObject.SetActive(true); liveText.text = "MAIN EVENT"; }
+
+        float matchT = AmplifyShow.MatchSeconds(rx);
+        matchClockText.gameObject.SetActive(live || stage == AmplifyShow.Finale);
+        matchClockText.text = AmplifyShow.ClockUp(matchT);
 
         clockText.gameObject.SetActive(AmplifyShow.InBreak(stage) && !countdown);
         clockText.text = AmplifyShow.Clock(rem);
@@ -217,9 +226,10 @@ public class AmplifyScreenGraphics : MonoBehaviour
         winText.rectTransform.pivot = new Vector2(0.5f, 0.5f);
         winText.rectTransform.anchoredPosition = new Vector2(W * 0.5f, -350f);
 
-        liveDot = Img(root, "LiveDot", 330, 318, 64, 64, AmplifyShow.Red);
+        liveDot = Img(root, "LiveDot", 330, 238, 64, 64, AmplifyShow.Red);
         liveDot.sprite = RingSprite(true);
-        liveText = Txt(root, "Live", 410, 290, 700, 120, 76, TextAnchor.MiddleLeft, Color.white);
+        liveText = Txt(root, "Live", 410, 210, 700, 120, 76, TextAnchor.MiddleLeft, Color.white);
+        matchClockText = Txt(root, "MatchClock", 0, 330, W, 210, 200, TextAnchor.MiddleCenter, Color.white);
 
         Img(root, "CaptionPlate", 0, H - 170, W, 170, new Color(0f, 0f, 0f, 0.85f));
         promptText = Txt(root, "Prompt", 30, H - 165, W - 60, 160, 58, TextAnchor.MiddleCenter, Color.white);

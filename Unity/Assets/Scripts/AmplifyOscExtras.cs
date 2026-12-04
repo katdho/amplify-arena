@@ -46,8 +46,9 @@ public class AmplifyOscExtras : MonoBehaviour
         if (lights == null || lights.Length == 0)
         {
             var all = FindObjectsByType<Light>();
+            var ring = FindAnyObjectByType<RingPulse>();          // RingPulse owns the Ring Spot
             var list = new System.Collections.Generic.List<Light>();
-            foreach (var l in all) if (l.type == LightType.Spot) list.Add(l);
+            foreach (var l in all) if (l.type == LightType.Spot && (ring == null || !ring.Owns(l))) list.Add(l);
             lights = list.ToArray();
         }
         baseIntensity = new float[lights.Length];
