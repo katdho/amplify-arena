@@ -1,8 +1,8 @@
 """
 AMPLIFY OSC monitor  -  check what TouchDesigner is sending, without Unity.
 Usage:
-    python osc_monitor_v2.py         # listens on UDP 7001 (TD 'Mirror OSC to Port+1')
-    python osc_monitor_v2.py 7000       # listen on Unity's port instead (close Unity first)
+    python osc_monitor.py         # listens on UDP 7001 (TD 'Mirror OSC to Port+1')
+    python osc_monitor.py 7000       # listen on Unity's port instead (close Unity first)
 No libraries needed. Prints one live line per address, refreshed ~10x per second.
 """
 import socket
@@ -12,8 +12,10 @@ import time
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 7001
 EXPECTED = ['/crowd/level', '/crowd/low', '/crowd/mid', '/crowd/high', '/crowd/peak', '/crowd/mood',
             '/sectionA/level', '/sectionB/level', '/sectionC/level', '/sectionD/level',
-            '/crowd/finale', '/crowd/arc', '/crowd/energy', '/crowd/stage']
-STAGE_NAMES = ['none', 'IDLE', 'BUILD', 'PEAK', 'RESOLVE', 'FINALE']
+            '/crowd/finale', '/crowd/arc', '/crowd/energy', '/crowd/stage',
+            '/break/remaining', '/break/winner', '/break/flood',
+            '/sectionA/score', '/sectionB/score', '/sectionC/score', '/sectionD/score']
+STAGE_NAMES = ['LIVE', 'BREAK IN', 'CHALLENGE', 'AMBIENT', 'COUNTDOWN', 'RETURN', 'FINALE']
 def read_str(data, i):
     end = data.index(b'\0', i)
     s = data[i:end].decode('utf-8', 'replace')
@@ -67,8 +69,13 @@ def main():
                 if v is None:
                     lines.append('%-17s MISSING' % a)
                 elif a == '/crowd/stage':
-                    k = max(0, min(5, int(round(v))))
-                    lines.append('%-17s %5d %s  %s' % (a, k, bar(k / 5.0), STAGE_NAMES[k]))
+                    k = max(0, min(6, int(round(v))))
+                    lines.append('%-17s %5d %s  %s' % (a, k, bar(k / 6.0), STAGE_NAMES[k]))
+                elif a == '/break/remaining':
+                    r = int(max(0.0, v) + 0.999)
+                    lines.append('%-17s %5.1f %s  T-%d:%02d' % (a, v, bar(v / 180.0), r // 60, r % 60))
+                elif a == '/break/winner':
+                    lines.append('%-17s %5d %s' % (a, int(round(v)), 'ABCD'[int(round(v))] if v > -0.5 else 'none yet'))
                 else:
                     lines.append('%-17s %5.2f %s' % (a, v, bar(v)))
             extra = sorted(set(vals) - set(EXPECTED))

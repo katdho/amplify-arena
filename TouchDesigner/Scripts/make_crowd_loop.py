@@ -1,26 +1,28 @@
 """
-make_crowd_loop.py  -  renders a 75 s crowd loop shaped to the AMPLIFY break arc.
+make_crowd_loop.py  -  renders the crowd loop shaped to the AMPLIFY Commercial Sandbox (demo timing).
 
-Phases (fractions of BREAK_LEN, same as amplify_build.py):
-    IDLE     0 - 10 %     0.0 -  7.5 s   murmur only
-    BUILD   10 - 45 %     7.5 - 33.75 s  boo from 8 s, stomps start, cheer rises under the end
-    PEAK    45 - 80 %    33.75 - 60.0 s  strong cheering, stomps, second swell near 50 s
-    RESOLVE 80 - 100 %   60.0 - 75.0 s   cheers decay, back to the murmur (loops cleanly)
+The loop restarts on every Start Break (commercial-in cue), so t = 0 is the start of the break.
+Timeline (Break page 'Demo Timing (1:30)': Break 90 s, Break In 12 s, Ambient 10 s, Countdown 20 s):
+    BREAK IN    0 - 12 s    murmur, host introduces the challenge
+    CHALLENGE  12 - 60 s    boo from 13 s (heel half), cheering takes over from ~34 s (babyface half), stomps
+    AMBIENT    60 - 70 s    cheers decay to the bed: the visual reset
+    COUNTDOWN  70 - 90 s    chant/cheer swell and faster stomps, loudest at T-0
+    RETURN     90 - 96 s    eruption for the winner, then decays
+    LIVE       96 - 110 s   back to the arena bed (the loop then repeats)
 
 Layers
     bed     fight-arena recording, kept low the whole way
-    boo     to_be_booed recording, 8 s -> 32 s
-    cheer1  strong cheering, its own rise lands on the start of PEAK
-    cheer2  same clip again, offset so its second swell lands near 50 s
+    boo     to_be_booed recording
+    cheer1  strong cheering, its rise lands mid-challenge
+    cheer2  same clip again, for the countdown and the return
     stomps  synthetic low thumps (the real clips have almost no energy below 200 Hz, and the low band
             drives crowd hop height and section A), optional
 
 All levels are in dB RELATIVE TO each clip's normalised level (0 dB = about -12 dBFS RMS).
-Edit the ENV_* tables to change the shape. Put the three .wav files next to this script.
-Output: crowd_loop_v2.wav (mono, 44.1 kHz, 16 bit, 75 s)  - same format as the old crowd_loop.wav.
-Requires: numpy, scipy.
+Edit the ENV_* tables to change the shape. Keep BREAK_LEN equal to the TouchDesigner 'Break Length'.
+Reads the three clips from TouchDesigner/Assets, writes TouchDesigner/actual_crowd_loop.wav
+(mono, 44.1 kHz, 16 bit). Requires: numpy, scipy.
 """
-import os
 import wave
 import numpy as np
 from scipy.signal import resample_poly
@@ -38,26 +40,27 @@ CHEER_FILE = os.path.join(ASSETS_DIR, "481782__gregorquendel__crowd-cheering-str
 OUT_FILE   = os.path.join(HERE, "actual_crowd_loop.wav")
 
 SR        = 44100
-BREAK_LEN = 75.0
+BREAK_LEN = 90.0          # commercial-in to commercial-out (TouchDesigner 'Break Length')
+LOOP_LEN  = 110.0         # break + return + some LIVE bed before the file loops
 NORM_RMS  = 0.25         
 STOMPS    = True
 SEED      = 7
 
-# ---- timing (seconds on the 75 s timeline) ---------------------------------------------------------
-BOO_START      = 8.0      # boo enters with BUILD
-CHEER1_START   = 28.0     # cheer clip rises for ~6 s, so its peak lands on t = 34 (PEAK starts at 33.75)
-CHEER2_START   = 47.0
-CHEER2_OFFSET  = 14.0     # start 14 s into the clip so its second swell (clip 16-17 s) lands near t = 49-50
+# ---- timing (seconds from the commercial-in cue) ---------------------------------------------------
+BOO_START      = 13.0     # boo enters with the challenge (heel half)
+CHEER1_START   = 28.0     # cheer clip rises for ~6 s, so it takes over near t = 34 (babyface half)
+CHEER2_START   = 68.0     # second pass for the countdown and the return
+CHEER2_OFFSET  = 0.0
 
-# ---- level tables: (time on the 75 s timeline, dB). Linear in dB between points ---------------------
-ENV_BED = [(0, -8), (7.5, -8), (12, -12), (33.75, -12), (40, -14), (60, -14), (75, -8)]   # low all the way; ends where it starts
-ENV_BOO = [(8, -60), (10.5, -12), (20, -4), (28, -3), (32, -30)]
-ENV_CH1 = [(28, -6), (34, 0), (56, 0), (60, -3), (66, -10), (70, -30)]
-ENV_CH2 = [(47, -30), (49.5, -6), (56, -4), (60, -8), (66, -20), (72, -60)]
-ENV_STOMP = [(12, -16), (33.75, -7), (40, -10), (58, -10), (62, -40)]
-STOMP_EVERY = [(12, 0.60), (33.75, 0.40), (34, 0.45), (58, 0.45)]   # (time, seconds between stomps)
+# ---- level tables: (time, dB). Linear in dB between points --------------------------------------
+ENV_BED = [(0, -8), (12, -10), (14, -12), (60, -12), (62, -9), (70, -10), (96, -12), (100, -8), (110, -8)]
+ENV_BOO = [(13, -60), (15.5, -12), (24, -4), (31, -3), (35, -30)]
+ENV_CH1 = [(28, -6), (34, 0), (56, 0), (60, -6), (64, -14), (68, -40)]
+ENV_CH2 = [(68, -30), (72, -10), (86, -3), (90, 0), (92, 2), (96, -4), (100, -20), (104, -60)]
+ENV_STOMP = [(14, -16), (33.6, -7), (40, -10), (58, -10), (62, -40), (72, -20), (88, -6), (90, -4), (93, -40)]
+STOMP_EVERY = [(14, 0.60), (33.6, 0.40), (34, 0.45), (58, 0.45), (70, 0.60), (88, 0.30), (90, 0.30)]   # (time, seconds between stomps)
 
-ENV_MASTER = [(0, 0), (75, 0)]
+ENV_MASTER = [(0, 0), (LOOP_LEN, 0)]
 CHEER_LEVELLING = 0.5     # 0 = keep the clip's own ups and downs, 1 = flatten completely
 
 
@@ -148,7 +151,7 @@ def stomp_track(total, sr, rng):
     s = make_stomp(sr)
     out = np.zeros(total)
     times, t = [], STOMP_EVERY[0][0]
-    while t < BREAK_LEN:
+    while t < LOOP_LEN:
         times.append(t)
         every = np.interp(t, [p[0] for p in STOMP_EVERY], [p[1] for p in STOMP_EVERY])
         t += every * (1.0 + rng.uniform(-0.04, 0.04))
@@ -164,7 +167,8 @@ def stomp_track(total, sr, rng):
 
 def band_report(x, sr):
     from numpy.fft import rfft, rfftfreq
-    phases = [('IDLE', 0.0, 7.5), ('BUILD', 7.5, 33.75), ('PEAK', 33.75, 60.0), ('RESOLVE', 60.0, 75.0)]
+    phases = [('BREAK IN', 0.0, 12.0), ('CHALLENGE', 12.0, 60.0), ('AMBIENT', 60.0, 70.0),
+              ('COUNTDOWN', 70.0, 90.0), ('RETURN', 90.0, 96.0), ('LIVE', 96.0, LOOP_LEN)]
     print('\nphase      level dBFS (rms)   low<200  mid  high>2.5k')
     for name, a, b in phases:
         seg = x[int(a * sr):int(b * sr)]
@@ -178,7 +182,7 @@ def band_report(x, sr):
 
 def main():
     rng = np.random.default_rng(SEED)
-    total = int(BREAK_LEN * SR)
+    total = int(LOOP_LEN * SR)
 
     bed = normalise(load_mono(os.path.join(HERE, BED_FILE), SR))
     boo = normalise(load_mono(os.path.join(HERE, BOO_FILE), SR))

@@ -16,21 +16,26 @@ WHAT IT BUILDS  (/project1/amplify)
   spectrum                             Audio Spectrum CHOP (FFT fallback + something to look at)
   sec_file_a..d + sec_rms_a..d         optional: one recording per crowd section (Section Source = Files)
   engine                               Execute DAT: adaptive baseline, peak detector, babyface/heel mood,
-                                       commercial-break arc, finale, 4 competing sections, OSC out (every frame)
+                                       Commercial Sandbox (LIVE > BREAK IN > CHALLENGE > AMBIENT > COUNTDOWN
+                                       > RETURN), section scores + winner, finale, OSC out (every frame)
   parexec                              pulse buttons on the control panel -> engine
   keys                                 keyboard shortcuts for live demos (see README DAT)
   out_vals                             Constant CHOP holding every value that is sent / drives visuals
   oscout, oscout_mir                   OSC Out DATs  (Unity on :7000, optional mirror on :7001)
-  glsl_main (+feedback)  -> out_main   crowd light show for apron / stage / screen   (1920x1080)
-  glsl_ramp              -> out_ramp   chase lights + travelling shockwave for ramp  (2048x256)
-  glsl_ribbon            -> out_ribbon 4-section equaliser for the ribbon boards     (4096x128)
+  glsl_main (+feedback)  -> out_main   crowd light show for apron / stage / screen   (RES_MAIN)
+  glsl_ramp              -> out_ramp   chase lights + travelling shockwave for ramp  (RES_RAMP)
+  glsl_ribbon            -> out_ribbon 4-section equaliser for the ribbon boards     (RES_RIBBON)
   custom parameters on the 'amplify' COMP = your control panel
 
 OSC CONTRACT (matches CrowdOscReceiver.cs in the Unity project, UDP 127.0.0.1:7000)
   /crowd/level /crowd/low /crowd/mid /crowd/high /crowd/peak /crowd/mood
   /sectionA/level /sectionB/level /sectionC/level /sectionD/level
   /crowd/arc /crowd/energy /crowd/finale
-  /crowd/stage   0 none, 1 IDLE, 2 BUILD, 3 PEAK, 4 RESOLVE, 5 FINALE   (v3)
+  /crowd/stage   0 LIVE, 1 BREAK IN, 2 CHALLENGE, 3 AMBIENT, 4 COUNTDOWN, 5 RETURN, 6 FINALE
+  /break/remaining   seconds to the commercial-out cue (0 outside the break)
+  /break/winner      -1 none, 0..3 = section A..D (locked at the commercial-out cue)
+  /break/flood       0..1 winner-colour flood during RETURN
+  /sectionA/score .. /sectionD/score   share of crowd energy 0..1 (break total in the break, last 8 s otherwise)
   (Renaming the Unity project or its C# classes does not change these addresses.)
 """
 import os
@@ -130,8 +135,20 @@ def const_pars(c, n):
 ENGINE_SRC = r'''
 # ===========================================================================
 # AMPLIFY engine  (Execute DAT, runs on every frame end)
-#   audio -> bands -> adaptive baseline -> peak/shockwave -> mood -> break arc
-#         -> finale -> 4 competing sections -> out_vals CHOP -> OSC
+#   audio -> bands -> adaptive baseline -> peak/shockwave -> mood
+#         -> Commercial Sandbox state machine -> 4 competing sections + scores -> winner
+#         -> out_vals CHOP -> OSC
+#
+# Commercial Sandbox (slide 29). Stage ids sent on /crowd/stage:
+#   0 LIVE       match mode: subdued, only peaks/approved effects       (before and after the break)
+#   1 BREAK IN   T-3:00  commercial-in cue, host introduces the challenge, lights shift to reactive mode
+#   2 CHALLENGE  T-2:00  sections compete, scores accumulate, auto shockwaves
+#   3 AMBIENT    T-0:30  visual reset: lower amplitude, sections drift together
+#   4 COUNTDOWN  T-0:20  big countdown, visuals accelerate, waves on 3-2-1
+#   5 RETURN     T-0:00  commercial-out cue: winning colour floods, then fades back to LIVE
+#   6 FINALE             main-event close (F key / Finale toggle), overrides everything
+# Timings come from the Break page. "Slide timing" = 3:00 exactly as on slide 29;
+# "Demo timing" = 1:30 with a short intro, for presenting.
 # ===========================================================================
 
 import math
@@ -141,7 +158,8 @@ from collections import deque
 COMP_PATH = '__COMP_PATH__'
 
 CHANNELS = ['level', 'low', 'mid', 'high', 'peak', 'mood', 'energy', 'phase', 'arc',
-            'secA', 'secB', 'secC', 'secD', 'time', 'finale', 'stage']
+            'secA', 'secB', 'secC', 'secD', 'time', 'finale', 'stage',
+            'remaining', 'winner', 'flood', 'accel', 'scoreA', 'scoreB', 'scoreC', 'scoreD']
 
 OSC_MAP = {
     'level': '/crowd/level', 'low': '/crowd/low', 'mid': '/crowd/mid', 'high': '/crowd/high',
@@ -150,7 +168,15 @@ OSC_MAP = {
     'secC': '/sectionC/level', 'secD': '/sectionD/level',
     'finale': '/crowd/finale', 'arc': '/crowd/arc', 'energy': '/crowd/energy',
     'stage': '/crowd/stage',
+    'remaining': '/break/remaining', 'winner': '/break/winner', 'flood': '/break/flood',
+    'scoreA': '/sectionA/score', 'scoreB': '/sectionB/score',
+    'scoreC': '/sectionC/score', 'scoreD': '/sectionD/score',
 }
+
+STAGE_IDS = {'off': 0, 'armed': 0, 'live': 0, 'intro': 1, 'challenge': 2, 'ambient': 3,
+             'countdown': 4, 'return': 5}
+STAGE_NAMES = ['LIVE', 'BREAK IN', 'CHALLENGE', 'AMBIENT', 'COUNTDOWN', 'RETURN', 'FINALE']
+SCORING = ('challenge', 'ambient', 'countdown')          # phases whose crowd energy counts for the win
 
 BAND_OPS = (('level', 'rms_level'), ('low', 'rms_low'), ('mid', 'rms_mid'), ('high', 'rms_high'))
 SEC_OPS = ('sec_rms_a', 'sec_rms_b', 'sec_rms_c', 'sec_rms_d')
@@ -161,7 +187,8 @@ SEC_MIX    = [(0.70, 0.20, 0.10), (0.15, 0.70, 0.15), (0.10, 0.25, 0.65), (0.34,
 SEC_DELAY  = [0.0, 1.3, 2.7, 4.1]          # seconds: sections react slightly out of sync (crowd wave feel)
 SEC_PERIOD = [23.0, 31.0, 41.0, 53.0]      # slow "who is leading" drift per section (scaled by Competition Spread)
 SEC_PHASE  = [0.0, 1.6, 3.1, 4.7]
-AUTO_BOOST_EVERY = 4.5                     # seconds between automatic section boosts during Build/Peak
+AUTO_BOOST_EVERY = 4.5                     # seconds between automatic section boosts during the challenge
+LIVE_MEMORY = 8.0                          # seconds: leaky section share shown on the meters outside the break
 
 S = {}
 
@@ -189,7 +216,9 @@ def reset():
         baseline=None, energy=0.0,
         peak=0.0, armed=True, last_fire=-999.0,
         hist=deque(),
-        arc_t0=None, arc_phase='off', next_wave=0.0,
+        arc_t0=None, arc_phase='off', next_wave=0.0, last_count=99,
+        remaining=0.0, flood=0.0, accel=1.0,
+        live_e=[0.0] * 4, brk_e=[0.0] * 4, winner=-1,
         boost=[0.0, 0.0, 0.0, 0.0], next_boost=0.0, boost_idx=0,
         mood=0.5, phase=0.0,
         fin=0.0, fin_prev=False,
@@ -218,26 +247,58 @@ def fire():
 
 
 def startbreak():
-    # starts the scripted commercial-break arc (Idle > Build > Peak > Resolve)
+    # COMMERCIAL IN cue: starts the Commercial Sandbox (Break in > Challenge > Ambient > Countdown > Return)
     comp = op(COMP_PATH)
     if comp is not None:
-        comp.par.Arcenable = True          # pressing Start Break should just work
-        comp.par.Moodmode = 'arc'          # heel during BUILD (boo), babyface from PEAK. Press H / G / M / N afterwards to override
-        comp.par.Mastergain = max(1.0, float(comp.par.Mastergain.eval()))   # full strength for the break
+        comp.par.Arcenable = True
+        comp.par.Moodmode = 'arc'          # heel early in the challenge, babyface from mid-challenge. H/G/M/N override
     S['arc_t0'] = now_t()
-    S['arc_phase'] = 'idle'
+    S['arc_phase'] = 'intro'
     S['next_wave'] = 0.0
     S['next_boost'] = 0.0
     S['boost_idx'] = 0
+    S['last_count'] = 99
+    S['brk_e'] = [0.0] * 4
+    S['winner'] = -1
     try:
-        comp.op('audio_file').par.cuepulse.pulse()   # restart the 75 s crowd loop in sync with the arc
+        comp.op('audio_file').par.cuepulse.pulse()   # restart the crowd loop in sync with the break
     except Exception as e:
         print('[AMPLIFY] audio cue skipped: ' + repr(e))
+
+
+def tocountdown():
+    # demo shortcut: jump straight to T-0:20 (scores so far are kept)
+    comp = op(COMP_PATH)
+    if comp is None:
+        return
+    if S['arc_t0'] is None or S['arc_phase'] not in ('intro', 'challenge', 'ambient'):
+        startbreak()
+    d = timings(comp)
+    S['arc_t0'] = now_t() - d['cd_start']
+
+
+def endbreak():
+    # emergency COMMERCIAL OUT: production override straight back to LIVE (no winner)
+    S['arc_t0'] = None
+    S['arc_phase'] = 'live'
+    S['flood'] = 0.0
 
 
 def boost(i):
     # makes one section scream: used to demo the section competition
     S['boost'][int(i)] = 0.6
+
+
+def demotiming():
+    comp = op(COMP_PATH)
+    comp.par.Breakdur = 90.0
+    comp.par.Introlen = 12.0
+
+
+def slidetiming():
+    comp = op(COMP_PATH)
+    comp.par.Breakdur = 180.0
+    comp.par.Introlen = 60.0
 
 
 # ------------------------------------------------------------------ analysis helpers
@@ -326,44 +387,111 @@ def delayed(tq):
     return (h[0][2], h[0][3], h[0][4])
 
 
-def arc_state(comp, T):
-    # scripted commercial-break arc. returns (gain, unify). gain scales the effect; unify merges sections.
+# ------------------------------------------------------------------ Commercial Sandbox
+
+def timings(comp):
+    # phase boundaries in seconds from the commercial-in cue. Fixed-length tail (ambient + countdown)
+    # so "T-0:20" is always a real 20 s countdown; the intro shrinks/grows with the Intro Length.
     P = comp.par
+    dur = max(30.0, float(P.Breakdur.eval()))
+    cd = min(float(P.Countdownlen.eval()), 0.3 * dur)
+    amb = min(float(P.Ambientlen.eval()), 0.15 * dur)
+    intro = min(max(0.0, float(P.Introlen.eval())), 0.4 * dur)
+    flood = max(0.5, float(P.Floodlen.eval()))
+    fade = max(0.5, float(P.Fadelen.eval()))
+    return dict(dur=dur, intro_end=intro, amb_start=dur - cd - amb, cd_start=dur - cd,
+                flood=flood, fade=fade, ret_end=dur + flood + fade, gap=max(0.0, float(P.Loopgap.eval())))
+
+
+def lock_winner():
+    e = S['brk_e']
+    if sum(e) <= 1e-6:
+        S['winner'] = -1
+        return
+    S['winner'] = max(range(4), key=lambda i: e[i])
+
+
+def arc_state(comp, T):
+    # returns (gain, unify). gain scales the whole look; unify pulls the sections together.
+    # also sets S['remaining'], S['flood'], S['accel'] and fires the scheduled shockwaves.
+    P = comp.par
+    S['accel'] = 1.0
+    S['remaining'] = 0.0
     if not bool(P.Arcenable.eval()):
         S['arc_phase'] = 'off'
-        return 1.0, 0.0
+        S['flood'] = 0.0
+        return 1.0, 0.0                   # free-run: full strength, no sandbox
     g0 = float(P.Idlegain.eval())
     if S['arc_t0'] is None:
-        S['arc_phase'] = 'armed'
+        if S['arc_phase'] not in ('live',):
+            S['arc_phase'] = 'live'
+        S['flood'] = 0.0
         return g0, 0.0
-    dur = max(5.0, float(P.Breakdur.eval()))
-    f = (T - S['arc_t0']) / dur
-    if f >= 1.0:
-        if bool(P.Arcloop.eval()):
-            S['arc_t0'] = T
-            f = 0.0
+    d = timings(comp)
+    e = T - S['arc_t0']
+    if e >= d['ret_end']:
+        if bool(P.Arcloop.eval()) and e >= d['ret_end'] + d['gap']:
+            prev_t0 = S['arc_t0']
+            startbreak()                  # next commercial break (demo loop)
+            S['arc_t0'] = prev_t0 + d['ret_end'] + d['gap']
+            e = T - S['arc_t0']
         else:
-            S['arc_phase'] = 'done'
+            S['arc_phase'] = 'live'
+            S['flood'] = 0.0
             return g0, 0.0
-    if f < 0.10:
-        ph, g, u = 'idle', g0, 0.0
-    elif f < 0.45:
-        ph, g, u = 'build', lerp(g0, 1.0, smooth((f - 0.10) / 0.35)), 0.0
-    elif f < 0.80:
-        ph, g, u = 'peak', 1.0, 0.0
+
+    flood, unify = 0.0, 0.0
+    if e < d['intro_end']:
+        ph = 'intro'
+        g = lerp(g0, 0.6, smooth(e / max(0.01, d['intro_end'])))
+    elif e < d['amb_start']:
+        ph = 'challenge'
+        f = (e - d['intro_end']) / max(0.01, d['amb_start'] - d['intro_end'])
+        g = lerp(0.6, 1.0, smooth(f / 0.4))
+    elif e < d['cd_start']:
+        ph = 'ambient'
+        f = (e - d['amb_start']) / max(0.01, d['cd_start'] - d['amb_start'])
+        k = smooth(f / 0.3)
+        g = lerp(1.0, 0.5, k)
+        unify = 0.35 * k
+    elif e < d['dur']:
+        ph = 'countdown'
+        f = (e - d['cd_start']) / max(0.01, d['dur'] - d['cd_start'])
+        g = lerp(0.6, 1.0, f)
+        S['accel'] = 1.0 + 1.5 * f
     else:
-        k = smooth((f - 0.80) / 0.20)
-        ph, g, u = 'resolve', lerp(1.0, 0.55, k), k
+        ph = 'return'
+        r = e - d['dur']
+        if r < d['flood']:
+            flood = smooth(r / 0.4)
+            g, unify = 1.0, 1.0
+        else:
+            k = smooth((r - d['flood']) / d['fade'])
+            flood = 1.0 - k
+            g, unify = lerp(1.0, g0, k), 1.0 - k
+    if ph in ('intro', 'challenge', 'ambient', 'countdown'):
+        S['remaining'] = max(0.0, d['dur'] - e)
+
     waves = bool(P.Arcwaves.eval())
     if ph != S['arc_phase']:
-        if ph in ('peak', 'resolve') and waves:
+        if ph == 'return':
+            lock_winner()                         # COMMERCIAL OUT: the winner is decided here
+        if waves and ph in ('challenge', 'return'):
             fire()
         S['next_wave'] = T + 7.0
-    elif ph == 'peak' and waves and T >= S['next_wave']:
-        fire()
+    elif ph == 'challenge' and waves and T >= S['next_wave']:
+        f = (e - d['intro_end']) / max(0.01, d['amb_start'] - d['intro_end'])
+        if f > 0.5:
+            fire()                                # second half of the challenge: regular waves
         S['next_wave'] = T + 7.0
+    if ph == 'countdown' and waves:
+        n = int(math.ceil(S['remaining']))
+        if n <= 3 and n < S['last_count']:
+            fire()                                # 3 - 2 - 1
+        S['last_count'] = n
     S['arc_phase'] = ph
-    return g, u
+    S['flood'] = flood
+    return g, unify
 
 
 def value_pars(comp):
@@ -438,7 +566,11 @@ def step():
         fire()
     S['peak'] = max(0.0, S['peak'] - dt / max(0.1, float(P.Peakdecay.eval())))
 
-    # ---- 4. mood: 1 = babyface (bright)  0 = heel (red/glitch) ----
+    # ---- 4. Commercial Sandbox (before mood: arc mood follows the phase) ----
+    gain, unify = arc_state(comp, T)
+    ph = S['arc_phase']
+
+    # ---- 5. mood: 1 = babyface (bright)  0 = heel (red/glitch) ----
     mode = str(P.Moodmode.eval())
     if mode == 'manual':
         tgt, mtau = float(P.Mood.eval()), 0.3
@@ -448,12 +580,13 @@ def step():
         ratio = bright / (bright + heavy + 1e-4)
         tgt, mtau = clamp01(0.5 + (ratio - 0.5) * 3.0), 1.2
     elif mode == 'arc':
-        # follows the break: heel (boo) while BUILD runs, babyface for PEAK / RESOLVE / after the break.
-        # Before the break (off, armed, idle) it holds the Mood slider value.
-        ph = S['arc_phase']
-        if ph == 'build':
-            tgt = 0.0
-        elif ph in ('peak', 'resolve', 'done'):
+        # heel for the first part of the challenge (the boo), babyface from mid-challenge to the return.
+        # LIVE and BREAK IN hold the Mood slider value.
+        if ph == 'challenge':
+            d = timings(comp)
+            f = (T - S['arc_t0'] - d['intro_end']) / max(0.01, d['amb_start'] - d['intro_end'])
+            tgt = 0.0 if f < 0.45 else 1.0
+        elif ph in ('ambient', 'countdown', 'return'):
             tgt = 1.0
         else:
             tgt = float(P.Mood.eval())
@@ -463,11 +596,8 @@ def step():
         tgt, mtau = (1.0 if (T % per) < per * 0.5 else 0.0), 1.0
     S['mood'] += (tgt - S['mood']) * (1.0 - math.exp(-dt / mtau))
 
-    # ---- 5. commercial-break arc ----
-    gain, unify = arc_state(comp, T)
-
-    # ---- 5b. auto-competition: during Build/Peak, rotate a boost through the sections ----
-    if bool(P.Autocompete.eval()) and S['arc_phase'] in ('build', 'peak') and T >= S['next_boost']:
+    # ---- 5b. auto-competition: during the challenge and countdown, rotate a boost through the sections ----
+    if bool(P.Autocompete.eval()) and ph in ('challenge', 'countdown') and T >= S['next_boost']:
         boost(S['boost_idx'] % 4)
         S['boost_idx'] += 1
         S['next_boost'] = T + AUTO_BOOST_EVERY
@@ -495,24 +625,36 @@ def step():
     else:
         spread = float(P.Sectionspread.eval())
         for i in range(4):
-            d = delayed(T - SEC_DELAY[i])
-            m = SEC_MIX[i][0] * d[0] + SEC_MIX[i][1] * d[1] + SEC_MIX[i][2] * d[2]
+            d0 = delayed(T - SEC_DELAY[i])
+            m = SEC_MIX[i][0] * d0[0] + SEC_MIX[i][1] * d0[1] + SEC_MIX[i][2] * d0[2]
             lead = 0.65 + 0.35 * math.sin(2.0 * math.pi * T / SEC_PERIOD[i] + SEC_PHASE[i])
             wob = 0.5 + 0.5 * math.sin(T * (1.3 + 0.37 * i) + i * 2.1)
             secs.append(clamp01(m * (1.0 - spread + spread * lead) * (0.9 + 0.1 * wob) + S['boost'][i]))
     for i in range(4):
         S['boost'][i] = max(0.0, S['boost'][i] - dt / 3.0)
+
+    # ---- 7b. scores: the crowd's own energy (before any show gain) decides the winner ----
+    kl = math.exp(-dt / LIVE_MEMORY)
+    for i in range(4):
+        S['live_e'][i] = S['live_e'][i] * kl + secs[i] * dt
+        if ph in SCORING:
+            S['brk_e'][i] += secs[i] * dt
+    use = S['brk_e'] if (ph in SCORING or ph == 'return') and sum(S['brk_e']) > 1e-6 else S['live_e']
+    tot = sum(use)
+    scores = [(u / tot) if tot > 1e-6 else 0.25 for u in use]
+
     mean = sum(secs) / 4.0
-    secs = [clamp01(lerp(v, mean, unify) * gain * master) for v in secs]      # resolve/finale: sections converge
+    secs = [clamp01(lerp(v, mean, unify) * gain * master) for v in secs]      # ambient/return/finale: converge
 
     # ---- 8. outputs ----
-    S['phase'] = (S['phase'] + dt * (0.15 + 0.9 * high + 0.3 * lvl) * float(P.Speed.eval())) % 10000.0
-    STAGE_IDS = {'off': 0, 'armed': 0, 'done': 0, 'idle': 1, 'build': 2, 'peak': 3, 'resolve': 4}
-    stage = 5.0 if fin > 0.5 else float(STAGE_IDS.get(S['arc_phase'], 0))
+    S['phase'] = (S['phase'] + dt * (0.15 + 0.9 * high + 0.3 * lvl) * float(P.Speed.eval()) * S['accel']) % 10000.0
+    stage = 6.0 if fin > 0.5 else float(STAGE_IDS.get(ph, 0))
     out = {
         'level': clamp01(lvl * gain * master), 'low': low, 'mid': mid, 'high': high,
         'peak': S['peak'], 'mood': mood_out, 'energy': energy, 'phase': S['phase'], 'arc': gain,
         'secA': secs[0], 'secB': secs[1], 'secC': secs[2], 'secD': secs[3], 'time': T, 'finale': fin, 'stage': stage,
+        'remaining': S['remaining'], 'winner': float(S['winner']), 'flood': S['flood'], 'accel': S['accel'],
+        'scoreA': scores[0], 'scoreB': scores[1], 'scoreC': scores[2], 'scoreD': scores[3],
     }
     S['out'] = out
 
@@ -540,16 +682,21 @@ def step():
         S['last_status'] = T
         st = comp.op('status')
         if st is not None:
+            rem = int(math.ceil(S['remaining']))
             st.text = (
                 'source   : %s   (%s)\n'
                 'level    : %.2f   low %.2f  mid %.2f  high %.2f\n'
                 'energy   : %.2f   baseline %.2f   (peak fires at %.2f)\n'
                 'peak     : %.2f   mood %.2f\n'
-                'break arc: %s   gain %.2f   finale %.2f   stage %d\n'
+                'sandbox  : %-9s  T-%d:%02d   gain %.2f   flood %.2f   finale %.2f\n'
+                'scores   : A %2d%%  B %2d%%  C %2d%%  D %2d%%   winner %s\n'
                 'sections : [%s]  A %.2f  B %.2f  C %.2f  D %.2f\n'
                 'osc      : %s -> %s:%s'
             ) % (src, S['info'], out['level'], low, mid, high, energy, S['baseline'], thr,
-                 out['peak'], out['mood'], S['arc_phase'], gain, fin, int(stage),
+                 out['peak'], out['mood'], STAGE_NAMES[int(stage)], rem // 60, rem % 60,
+                 gain, S['flood'], fin,
+                 round(scores[0] * 100), round(scores[1] * 100), round(scores[2] * 100), round(scores[3] * 100),
+                 'ABCD'[S['winner']] if S['winner'] >= 0 else '-',
                  secsrc, secs[0], secs[1], secs[2], secs[3],
                  'ON' if bool(P.Oscactive.eval()) else 'off', P.Oscaddress.eval(), P.Oscport.eval())
 
@@ -583,6 +730,14 @@ def onPulse(par):
         eng.fire()
     elif n == 'Startbreak':
         eng.startbreak()
+    elif n == 'Tocountdown':
+        eng.tocountdown()
+    elif n == 'Endbreak':
+        eng.endbreak()
+    elif n == 'Demotiming':
+        eng.demotiming()
+    elif n == 'Slidetiming':
+        eng.slidetiming()
     elif n.startswith('Boost'):
         eng.boost('abcd'.index(n[-1].lower()))
     return
@@ -590,7 +745,8 @@ def onPulse(par):
 
 KEYS_SRC = r'''
 # Keyboard shortcuts (TouchDesigner window must have focus)
-#   SPACE fire shockwave   B start break   F toggle finale   1-4 boost section A-D
+#   SPACE fire shockwave   B start break (commercial in)   C jump to countdown   X end break (override)
+#   F toggle finale        1-4 boost section A-D
 #   H heel (mood 0)        G babyface (mood 1)                 M back to mood-from-audio
 #   N mood follows the break arc (Start Break also sets this)
 #   T toggle file / live mic (speakers muted while mic is live)
@@ -605,6 +761,10 @@ def onKey(dat, key, character, *args, **kwargs):
         eng.fire()
     elif k == 'b':
         eng.startbreak()
+    elif k == 'c':
+        eng.tocountdown()
+    elif k == 'x':
+        eng.endbreak()
     elif k == 'f':
         comp.par.Finale = not bool(comp.par.Finale.eval())
     elif k in ('1', '2', '3', '4'):
@@ -633,13 +793,17 @@ README_SRC = r'''AMPLIFY - quick start
 3. Audio Source: Synthetic works with no audio. For a recording, set 'Crowd File' and Source = File.
 4. Watch the 'status' DAT while tuning Sensitivity, Energy Gain and Peak Threshold.
 5. Unity: press Play. Inspector shows receivingOsc = true when this network is sending.
-6. Demo flow: pulse 'Start Break' (or press B). Idle > Build > Peak (auto shockwaves) > Resolve.
-   Toggle 'Finale' (or press F) for the unified closing state.
-7. Section competition: 'Auto Compete in Break' (Sections page) rotates a boost through A..D during
-   Build and Peak. Boost A..D (keys 1-4) does it by hand. For real per-section audio, set
+6. The arena idles in LIVE (match mode, subdued). Pulse 'Start Break' (or press B) = COMMERCIAL IN:
+     BREAK IN  > CHALLENGE (sections compete) > AMBIENT (reset) > COUNTDOWN (T-0:20, 3-2-1 waves)
+     > RETURN (winning section's colour floods, then fades back to LIVE)
+   Break page: 'Demo Timing (1:30)' or 'Slide Timing (3:00)'. C = jump to countdown, X = end break now.
+   Toggle 'Finale' (or press F) for the main-event closing state.
+7. Section competition: 'Auto Compete in Break' rotates a boost through A..D. Boost A..D (keys 1-4)
+   does it by hand - hold a section up to rig the winner for a demo. Real per-section audio:
    Section Source = Files.
 8. Debug: enable 'Mirror OSC to Port+1' and run  python osc_monitor.py  (listens on 7001).
-Keys: SPACE wave  B break  F finale  1-4 boost  H heel  G babyface  M mood-from-audio  N mood-follows-break  T file/mic
+Keys: SPACE wave  B break  C countdown  X end break  F finale  1-4 boost  H heel  G babyface
+      M mood-from-audio  N mood-follows-break  T file/mic
 Views: out_main / out_ramp / out_ribbon are the finished textures.
 '''
 
@@ -673,6 +837,13 @@ vec3 pal3(vec3 a, vec3 b, vec3 c, float t){
     t = clamp(t, 0.0, 1.0);
     return t < 0.5 ? mix(a, b, t * 2.0) : mix(b, c, (t - 0.5) * 2.0);
 }
+// section tints A..D, same as Unity (ArenaVisualDriver zones / AmplifyShow.Tints)
+vec3 secTint(float i){
+    if (i < 0.5) return vec3(1.0, 0.3, 0.3);
+    if (i < 1.5) return vec3(0.3, 0.5, 1.0);
+    if (i < 2.5) return vec3(0.3, 1.0, 0.5);
+    return vec3(1.0, 0.85, 0.3);
+}
 // same colours as the Unity driver: babyface = gold/white/blue, heel = red/purple/pink
 vec3 palette(float mood, float t){
     vec3 bf = pal3(vec3(1.0, 0.8, 0.25), vec3(1.0), vec3(0.3, 0.6, 1.0), t);
@@ -685,6 +856,7 @@ GLSL_UNIFORMS = r'''
 uniform vec4 uCrowd;   // level, low, mid, high
 uniform vec4 uState;   // peak, mood, energy, phase
 uniform vec4 uTime;    // time, arc, trails, safe (1 = flicker safe mode)
+uniform vec4 uWin;     // winner (-1 none, 0..3), flood 0..1, accel, stage
 out vec4 fragColor;
 '''
 
@@ -732,6 +904,12 @@ void main(){
     col = mix(col, col.gbr, gate * 0.7);
     col *= 1.0 - glitch * 0.18 * step(0.5, fract(uv.y * 160.0 + T * mix(25.0, 8.0, safe)));
 
+    // RETURN: the winning section's colour floods the picture
+    if (uWin.x > -0.5) {
+        float lum = dot(col, vec3(0.299, 0.587, 0.114));
+        col = mix(col, secTint(uWin.x) * (0.6 + 1.6 * lum + 0.5 * lit), uWin.y * 0.85);
+    }
+
     // light trails (feedback loop in input 0)
     vec2 fuv = (uv - 0.5) * 0.996 + 0.5;
     vec3 prev = texture(sTD2DInputs[0], fuv).rgb * trails;
@@ -771,6 +949,12 @@ void main(){
     col += (vec3(0.8) + base) * ring * 2.5;
     col += base * peak * 0.15;
 
+    // RETURN: winner colour runs up the ramp
+    if (uWin.x > -0.5) {
+        float sweep = step(x, uWin.y * 1.2);
+        col = mix(col, secTint(uWin.x) * (0.8 + 1.2 * chase + rail), uWin.y * sweep * 0.9);
+    }
+
     fragColor = TDOutputSwizzle(vec4(col, 1.0));
 }
 '''
@@ -780,9 +964,9 @@ uniform vec4 uCrowd;
 uniform vec4 uState;
 uniform vec4 uTime;
 uniform vec4 uSec;     // section levels A, B, C, D
+uniform vec4 uWin;     // winner (-1 none, 0..3), flood 0..1, accel, stage
 out vec4 fragColor;
 ''' + GLSL_COMMON + r'''
-const vec3 TINT[4] = vec3[4](vec3(1.0, 0.3, 0.3), vec3(0.3, 0.5, 1.0), vec3(0.3, 1.0, 0.5), vec3(1.0, 0.85, 0.3));
 
 void main(){
     // x wraps around the arena (4 quarters = sections A..D), y: bottom to top of the board
@@ -800,17 +984,20 @@ void main(){
     float cx = fract(lx * colsN);
     float hn = vnoise(vec2(cid * 0.7 + float(s) * 13.0, ph * 1.5 + float(s)));
     float colH = clamp(sl * (0.55 + 0.9 * hn), 0.0, 1.0);
+    float fl = (uWin.x > -0.5) ? uWin.y : 0.0;
+    colH = mix(colH, 0.85 + 0.15 * hn, fl);                          // RETURN: every quarter maxes out
     float bar = step(uv.y, colH) * step(0.12, cx) * step(cx, 0.88);
 
     float mx = max(max(uSec.x, uSec.y), max(uSec.z, uSec.w));
     float isLead = step(mx - 1e-4, sl);
 
-    vec3 tint = mix(palette(mood, clamp(hn + 0.3 * high, 0.0, 1.0)), TINT[s], 0.55);
+    vec3 tint = mix(palette(mood, clamp(hn + 0.3 * high, 0.0, 1.0)), secTint(float(s)), 0.55);
+    if (uWin.x > -0.5) tint = mix(tint, secTint(uWin.x), fl);       // ...in the winner's colour
     vec3 col = tint * bar * (0.6 + 1.8 * sl) + tint * 0.05;
 
     float divider = (1.0 - smoothstep(0.0, 0.004, min(lx, 1.0 - lx)));
     col += vec3(0.4) * divider;
-    col *= 1.0 + isLead * 0.35 * (0.5 + 0.5 * sin(T * 6.0));       // leading section pulses
+    col *= 1.0 + isLead * (1.0 - fl) * 0.35 * (0.5 + 0.5 * sin(T * 6.0));   // leading section pulses
     col += tint * pow(peak, 3.0) * 0.4;                              // shockwave flash
 
     fragColor = TDOutputSwizzle(vec4(col, 1.0));
@@ -866,7 +1053,7 @@ def build():
     ptoggle(pg, 'Monitor', 'Hear Audio', True)
     pfloat(pg, 'Monitorvol', 'Monitor Volume', 0.8, 0.0, 1.0)
     pfloat(pg, 'Sensitivity', 'Sensitivity', 1.0, 0.1, 3.0)
-    pfloat(pg, 'Mastergain', 'Master Gain', 0.4, 0.0, 1.5)      # 0.4 = quiet pre-break look; set 1.0 before Start Break
+    pfloat(pg, 'Mastergain', 'Master Gain', 1.0, 0.0, 1.5)      # the quiet match look now comes from LIVE (Break page)
     pfloat(pg, 'Speed', 'Animation Speed', 1.0, 0.0, 4.0)
     pfloat(pg, 'Trails', 'Light Trails', 0.90, 0.0, 0.98)
     ptoggle(pg, 'Safemode', 'Flicker Safe Mode', False)
@@ -885,12 +1072,22 @@ def build():
     pfloat(pe, 'Moodperiod', 'Cycle Period (s)', 20.0, 4.0, 120.0)
 
     pb = comp.appendCustomPage('Break')
-    ptoggle(pb, 'Arcenable', 'Arc Enable', False)
-    pfloat(pb, 'Breakdur', 'Break Length (s)', 75.0, 10.0, 180.0)
-    pfloat(pb, 'Idlegain', 'Idle Gain', 0.35, 0.0, 1.0)
+    ptoggle(pb, 'Arcenable', 'Commercial Sandbox (off = free run)', True)
+    pb.appendPulse('Startbreak', label='Start Break (Commercial In)')
+    pb.appendPulse('Tocountdown', label='Jump to Countdown')
+    pb.appendPulse('Endbreak', label='End Break (override to LIVE)')
+    pb.appendPulse('Demotiming', label='Demo Timing (1:30)')
+    pb.appendPulse('Slidetiming', label='Slide Timing (3:00)')
+    pfloat(pb, 'Breakdur', 'Break Length (s)', 90.0, 30.0, 240.0)
+    pfloat(pb, 'Introlen', 'Break In Length (s)', 12.0, 0.0, 90.0)
+    pfloat(pb, 'Ambientlen', 'Ambient Length (s)', 10.0, 2.0, 30.0)
+    pfloat(pb, 'Countdownlen', 'Countdown Length (s)', 20.0, 5.0, 30.0)
+    pfloat(pb, 'Floodlen', 'Winner Flood (s)', 3.0, 0.5, 10.0)
+    pfloat(pb, 'Fadelen', 'Fade to Match (s)', 3.0, 0.5, 10.0)
+    pfloat(pb, 'Idlegain', 'LIVE Gain (match mode)', 0.35, 0.0, 1.0)
     ptoggle(pb, 'Arcwaves', 'Auto Shockwaves', True)
-    ptoggle(pb, 'Arcloop', 'Loop Arc', False)
-    pb.appendPulse('Startbreak', label='Start Break')
+    ptoggle(pb, 'Arcloop', 'Loop Breaks (demo)', False)
+    pfloat(pb, 'Loopgap', 'LIVE Between Loops (s)', 10.0, 0.0, 60.0)
     ptoggle(pb, 'Finale', 'Finale (unify arena)', False)
 
     ps = comp.appendCustomPage('Sections')
@@ -979,7 +1176,8 @@ def build():
     # ------------------------------------------------ values CHOP
     vals = mk(constantCHOP, 'out_vals', 200, 225)
     chans = ['level', 'low', 'mid', 'high', 'peak', 'mood', 'energy', 'phase', 'arc',
-             'secA', 'secB', 'secC', 'secD', 'time', 'finale', 'stage']
+             'secA', 'secB', 'secC', 'secD', 'time', 'finale', 'stage',
+             'remaining', 'winner', 'flood', 'accel', 'scoreA', 'scoreB', 'scoreC', 'scoreD']
     for (pn, pv), n in zip(const_pars(vals, len(chans)), chans):
         if pn is None or pv is None:
             warn('out_vals: could not find name/value parameters for channel "%s"' % n)
@@ -1063,8 +1261,11 @@ def build():
         set_uniform(g, 0, 'uCrowd', [CH % 'level', CH % 'low', CH % 'mid', CH % 'high'])
         set_uniform(g, 1, 'uState', [CH % 'peak', CH % 'mood', CH % 'energy', CH % 'phase'])
         set_uniform(g, 2, 'uTime', ['absTime.seconds', CH % 'arc', "parent().par.Trails", "1 if parent().par.Safemode else 0"])
+        nxt = 3
         if with_sections:
             set_uniform(g, 3, 'uSec', [CH % 'secA', CH % 'secB', CH % 'secC', CH % 'secD'])
+            nxt = 4
+        set_uniform(g, nxt, 'uWin', [CH % 'winner', CH % 'flood', CH % 'accel', CH % 'stage'])
         return g
 
     # main light show with feedback trails
