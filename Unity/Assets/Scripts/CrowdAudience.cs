@@ -8,7 +8,7 @@ public class CrowdAudience : MonoBehaviour
     [Header("Inputs")]
     public CrowdOscReceiver crowd;
 
-    [Header("Seating layout (matches EchoChamberBuilder)")]
+    [Header("Seating layout (matches AmplifyBuilder)")]
     public int tiers = 5;
     public float firstRadius = 28f;
     public float tierStep = 3f;
@@ -154,6 +154,8 @@ public class CrowdAudience : MonoBehaviour
         float peak = crowd != null ? crowd.peak : 0f;
         float low = crowd != null ? crowd.low : 0f;
         float t = Time.time;
+        int winner = AmplifyShow.Winner(crowd);
+        float flood = AmplifyShow.WinnerFlood(crowd, out Color winTint);
 
         for (int i = 0; i < total; i++)
         {
@@ -161,6 +163,7 @@ public class CrowdAudience : MonoBehaviour
             float lvl = secLevel[s];
 
             float amp = baseBob + levelBob * lvl + peakBob * peak + lowBob * low;
+            if (s == winner) amp += flood * 0.5f;                                    // the winners celebrate
             float hop = Mathf.Abs(Mathf.Sin(t * bobSpeed * speed[i] + phase[i]));   // |sin| = repeated hops
             parts[i].position = basePos[i] + new Vector3(0f, hop * amp, 0f);
 
@@ -168,7 +171,13 @@ public class CrowdAudience : MonoBehaviour
             {
                 float g = Mathf.Clamp01(0.1f + lvl * 1.1f + peak * 0.8f);
                 Color tint = sectionTints[Mathf.Min(s, sectionTints.Length - 1)];
-                parts[i].startColor = (Color32)Color.Lerp(baseCol[i], Color.Lerp(tint, Color.white, 0.2f), g);
+                tint = Color.Lerp(tint, winTint, flood);
+                parts[i].startColor = (Color32)Color.Lerp(baseCol[i], Color.Lerp(tint, Color.white, 0.2f), Mathf.Max(g, flood));
+            }
+            else
+            {
+                float f = s == winner ? flood * 0.6f : 0f;                           // winners light up
+                parts[i].startColor = (Color32)Color.Lerp(baseCol[i], winTint * 0.8f, f);
             }
         }
 

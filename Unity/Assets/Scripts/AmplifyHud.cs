@@ -2,16 +2,20 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// On-screen markers for the demo video. Builds its own canvas at runtime (nothing to lay out by hand):
-///   - phase label   IDLE / BUILD / PEAK / RESOLVE / FINALE   from /crowd/stage (sent by amplify_build_v3.py)
+/// BROADCAST view graphics (what the at-home / streaming audience sees on top of the camera cut).
+/// Fans in the arena never see this: their version is on the jumbotron (AmplifyScreenGraphics).
+/// Builds its own canvas at runtime (nothing to lay out by hand):
+///   - phase label   LIVE / BREAK IN / CHALLENGE / AMBIENT / COUNTDOWN / RETURN / FINALE + break clock
 ///   - mood tag      BABYFACE / HEEL / NEUTRAL                from /crowd/mood
-///   - scoreboard    sections A-D as a share of the total, leader marked
-///   - SHOCKWAVE callout when a peak fires, optional Energy Cam picture-in-picture, and a NO OSC warning.
+///   - scoreboard    sections A-D share of crowd energy (/sectionX/score), leader / winner marked
+///   - countdown     big T-0:20 number, top centre;  winner banner during RETURN
+///   - SHOCKWAVE callout, Arena Energy Cam picture-in-picture (alternate view), NO OSC warning.
 /// Keys (Game view must have focus):  H = hide / show the HUD,  P = Energy Cam picture-in-picture.
-/// Uses the legacy UI Text with Unity's built-in font so no TextMeshPro import is needed.
+/// AmplifyCameraRig hides the HUD in Arena view (Q).
+/// Uses legacy UI Text, so no TextMeshPro import is needed.
 ///
-/// Scoreboard note: it keeps its own 8 s leaky energy per section from /sectionX/level, the same idea as
-/// ArenaVisualDriver's zones, so it does not depend on the driver's fields.
+/// Scoreboard: uses /sectionX/score from TouchDesigner (break total during the break, last 8 s otherwise).
+/// If an older TouchDesigner network does not send scores, it falls back to its own 8 s leaky energy.
 /// </summary>
 public class AmplifyHud : MonoBehaviour
 {
@@ -32,22 +36,21 @@ public class AmplifyHud : MonoBehaviour
     public float barSmoothing = 0.25f;
     [Tooltip("A section only counts as leading above this share (0.25 = perfectly even).")]
     public float leadThreshold = 0.28f;
-    [Tooltip("Leaky energy time constant per section, seconds.")]
+    [Tooltip("Leaky energy time constant per section, seconds (fallback when no scores are sent).")]
     public float energyMemory = 8f;
+    [Tooltip("Show the Arena Energy Cam picture-in-picture automatically during the break.")]
+    public bool autoPipInBreak = true;
 
-    static readonly string[] StageNames = { "", "IDLE", "BUILD", "PEAK", "RESOLVE", "FINALE" };
-    static readonly string[] Letters = { "A", "B", "C", "D" };
-    static readonly Color[] Tints =
-    {
-        new Color(1f, 0.3f, 0.3f), new Color(0.3f, 0.5f, 1f), new Color(0.3f, 1f, 0.5f), new Color(1f, 0.85f, 0.3f)
-    };
+    static readonly string[] Letters = AmplifyShow.Letters;
+    static readonly Color[] Tints = AmplifyShow.Tints;
 
     const float PanelW = 760f, PanelH = 260f, TrackX = 64f, TrackW = 520f, RowH = 46f;
     const int TextSize = 28;
 
     Font font;
-    GameObject root, calloutGO, pipGO;
-    Text phaseText, moodText, calloutText;
+    GameObject root, calloutGO, pipGO, countGO, winGO;
+    Text phaseText, moodText, calloutText, clockText, countText, winText;
+    bool pipManual;
     GameObject noOscGO;
     readonly Image[] fills = new Image[4];
     readonly Outline[] outlines = new Outline[4];
@@ -69,24 +72,46 @@ public class AmplifyHud : MonoBehaviour
         BuildUi();
     }
 
+    public bool HudVisible => hudVisible;
+
     void Update()
     {
         if (rx == null || root == null) return;
 
         if (AmplifyKeys.Down(toggleHudKey)) SetHudVisible(!hudVisible);
-        if (AmplifyKeys.Down(togglePipKey) && pipGO != null) pipGO.SetActive(!pipGO.activeSelf);
+        if (AmplifyKeys.Down(togglePipKey) && pipGO != null) { pipManual = true; pipGO.SetActive(!pipGO.activeSelf); }
 
         float dt = Time.unscaledDeltaTime;
 
         noOscGO.SetActive(!rx.receivingOsc);
 
         // ---- phase label (fades in whenever the stage changes)
-        int stage = Mathf.Clamp(Mathf.RoundToInt(rx.Get("/crowd/stage", 0f)), 0, 5);
+        int stage = AmplifyShow.Stage(rx);
+        int winner = AmplifyShow.Winner(rx);
         if (stage != lastStage)
         {
+            if (autoPipInBreak && !pipManual && pipGO != null)
+                pipGO.SetActive(AmplifyShow.InBreak(stage) || stage == AmplifyShow.Return);
             lastStage = stage;
-            phaseText.text = StageNames[stage];
+            phaseText.text = AmplifyShow.StageNames[stage];
             phaseAlpha = 0f;
+        }
+        float rem = AmplifyShow.Remaining(rx);
+        clockText.text = AmplifyShow.InBreak(stage) ? AmplifyShow.Clock(rem) : "";
+        countGO.SetActive(stage == AmplifyShow.Countdown);
+        if (stage == AmplifyShow.Countdown)
+        {
+            int n = Mathf.CeilToInt(rem);
+            countText.text = n.ToString();
+            countText.color = n <= 5 ? AmplifyShow.Red : Color.white;
+            float pop = 1f + 0.3f * Mathf.Pow(rem - Mathf.Floor(rem), 3f);
+            countText.rectTransform.localScale = new Vector3(pop, pop, 1f);
+        }
+        winGO.SetActive(stage == AmplifyShow.Return && winner >= 0);
+        if (winner >= 0)
+        {
+            winText.text = "SECTION " + Letters[winner] + " WINS THE ARENA";
+            winText.color = Color.Lerp(Color.white, Tints[winner], 0.7f);
         }
         phaseAlpha = Mathf.MoveTowards(phaseAlpha, 1f, dt / 0.3f);
         SetAlpha(phaseText, phaseAlpha);
@@ -98,22 +123,24 @@ public class AmplifyHud : MonoBehaviour
         else { moodText.text = "NEUTRAL"; moodText.color = new Color(0.85f, 0.85f, 0.85f); }
 
         // ---- scoreboard
-        string[] addr = { "/sectionA/level", "/sectionB/level", "/sectionC/level", "/sectionD/level" };
+        bool haveScores = rx.Has(AmplifyShow.ScoreAddr[0]);
         float total = 0f;
         float k = 1f - Mathf.Exp(-dt / Mathf.Max(0.1f, energyMemory));
         for (int i = 0; i < 4; i++)
         {
-            energy[i] += (Mathf.Clamp01(rx.Get(addr[i], 0f)) - energy[i]) * k;
+            energy[i] += (Mathf.Clamp01(rx.Get(AmplifyShow.LevelAddr[i], 0f)) - energy[i]) * k;
             total += energy[i];
         }
         int leader = -1;
         float best = 0f;
         for (int i = 0; i < 4; i++)
         {
-            raw[i] = total > 0.01f ? energy[i] / total : 0.25f;
+            raw[i] = haveScores ? rx.Get(AmplifyShow.ScoreAddr[i]) : (total > 0.01f ? energy[i] / total : 0.25f);
             if (raw[i] > best) { best = raw[i]; leader = i; }
         }
         if (best < leadThreshold) leader = -1;
+        bool showWin = stage == AmplifyShow.Return && winner >= 0;
+        if (showWin) leader = winner;
 
         float s = 1f - Mathf.Exp(-dt / Mathf.Max(0.01f, barSmoothing));
         for (int i = 0; i < 4; i++)
@@ -124,6 +151,7 @@ public class AmplifyHud : MonoBehaviour
             pcts[i].text = Mathf.RoundToInt(shown[i] * 100f) + "%";
             bool lead = i == leader;
             leads[i].enabled = lead;
+            leads[i].text = showWin ? "WIN" : "LEAD";
             outlines[i].effectDistance = lead ? new Vector2(4f, 4f) : new Vector2(1f, 1f);
             outlines[i].effectColor = lead ? Color.white : new Color(0f, 0f, 0f, 0.5f);
         }
@@ -137,17 +165,17 @@ public class AmplifyHud : MonoBehaviour
         if (calloutT > 0f) SetAlpha(calloutText, Mathf.Clamp01(calloutT * 3f));
     }
 
-    void SetHudVisible(bool v)
+    public void SetHudVisible(bool v)
     {
         hudVisible = v;
-        root.SetActive(v);
+        if (root != null) root.SetActive(v);
     }
 
     // =====================================================================  UI construction
 
     void BuildUi()
     {
-        font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        font = AmplifyShow.DisplayFont();
 
         root = new GameObject("Amplify_HUD");
         root.transform.SetParent(transform, false);
@@ -166,10 +194,10 @@ public class AmplifyHud : MonoBehaviour
         plate.color = new Color(0f, 0f, 0f, 0.55f);
         plate.raycastTarget = false;
 
-        phaseText = NewText("Phase", panel, 20f, 6f, 420f, 56f, 48, TextAnchor.MiddleLeft, Color.white);
-        phaseText.fontStyle = FontStyle.Bold;
+        phaseText = NewText("Phase", panel, 20f, 6f, 360f, 56f, 48, TextAnchor.MiddleLeft, Color.white);
         phaseText.text = "";
-        moodText = NewText("Mood", panel, 460f, 10f, 280f, 48f, 32, TextAnchor.MiddleRight, Color.white);
+        clockText = NewText("Clock", panel, 380f, 6f, 160f, 56f, 48, TextAnchor.MiddleLeft, AmplifyShow.Red);
+        moodText = NewText("Mood", panel, 560f, 10f, 180f, 48f, 32, TextAnchor.MiddleRight, Color.white);
         moodText.fontStyle = FontStyle.Bold;
 
         for (int i = 0; i < 4; i++)
@@ -204,6 +232,26 @@ public class AmplifyHud : MonoBehaviour
         calloutText.text = "SHOCKWAVE";
         calloutGO.SetActive(false);
 
+        // countdown number, top centre (under the callout)
+        var cd = NewRect("Countdown", root.transform, new Vector2(0.5f, 1f), new Vector2(0f, -280f), new Vector2(400f, 220f), false, new Vector2(0.5f, 1f));
+        countGO = cd.gameObject;
+        countText = countGO.AddComponent<Text>();
+        ConfigText(countText, 200, TextAnchor.MiddleCenter, Color.white);
+        countText.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+        countGO.AddComponent<Outline>().effectDistance = new Vector2(4f, -4f);
+        countGO.SetActive(false);
+
+        // winner banner, centre
+        var wb = NewRect("WinBanner", root.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, 120f), new Vector2(1400f, 130f), false, new Vector2(0.5f, 0.5f));
+        winGO = wb.gameObject;
+        var wbImg = winGO.AddComponent<Image>();
+        wbImg.color = new Color(0f, 0f, 0f, 0.7f);
+        wbImg.raycastTarget = false;
+        var wt = NewRect("Text", wb, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1400f, 130f), false, new Vector2(0.5f, 0.5f));
+        winText = wt.gameObject.AddComponent<Text>();
+        ConfigText(winText, 88, TextAnchor.MiddleCenter, Color.white);
+        winGO.SetActive(false);
+
         // NO OSC warning, top left
         var no = NewRect("NoOsc", root.transform, new Vector2(0f, 1f), new Vector2(40f, -40f), new Vector2(240f, 40f), false, new Vector2(0f, 1f));
         noOscGO = no.gameObject;
@@ -219,7 +267,7 @@ public class AmplifyHud : MonoBehaviour
         // Energy Cam picture-in-picture, top right
         if (energyCamFeed == null)
         {
-            foreach (var cam in FindObjectsByType<Camera>(FindObjectsSortMode.None))
+            foreach (var cam in FindObjectsByType<Camera>())
                 if (cam.name == "Arena Energy Cam" && cam.targetTexture != null) { energyCamFeed = cam.targetTexture; break; }
         }
         if (energyCamFeed != null)
@@ -229,6 +277,14 @@ public class AmplifyHud : MonoBehaviour
             var pipImg = pipGO.AddComponent<RawImage>();
             pipImg.texture = energyCamFeed;
             pipImg.raycastTarget = false;
+            var tag = NewRect("Tag", pip, new Vector2(0f, 1f), new Vector2(10f, -10f), new Vector2(300f, 40f), false, new Vector2(0f, 1f));
+            var tagImg = tag.gameObject.AddComponent<Image>();
+            tagImg.color = AmplifyShow.Red;
+            tagImg.raycastTarget = false;
+            var tagT = NewRect("Text", tag, new Vector2(0f, 0.5f), new Vector2(10f, 0f), new Vector2(290f, 40f), false, new Vector2(0f, 0.5f));
+            var tt = tagT.gameObject.AddComponent<Text>();
+            ConfigText(tt, 28, TextAnchor.MiddleLeft, Color.white);
+            tt.text = "ARENA ENERGY CAM";
             pipGO.SetActive(startWithPip);
         }
     }

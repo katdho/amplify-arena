@@ -26,6 +26,8 @@ public class AmplifyOscExtras : MonoBehaviour
     public float finaleBoost = 0.6f;
     public float coneBreath = 0.15f;                       // spot angle widens by this fraction at full energy
     public Color finaleColor = new Color(1f, 0.85f, 0.5f);
+    [Tooltip("RETURN: lights turn to the winning section's tint and get this much brighter.")]
+    public float floodBoost = 0.8f;
 
     [Header("Bloom")]
     public bool driveBloom = true;
@@ -72,18 +74,20 @@ public class AmplifyOscExtras : MonoBehaviour
         finale = Mathf.Lerp(finale, rx.Get("/crowd/finale", 0f), k);
 
         float level = rx.level, peak = rx.peak;
-        float drive = (idle + levelGain * level + peakGain * peak) * (0.4f + 0.6f * arc) * (1f + finaleBoost * finale);
+        float flood = AmplifyShow.WinnerFlood(rx, out Color winTint);
+        float drive = (idle + levelGain * level + peakGain * peak) * (0.4f + 0.6f * arc) * (1f + finaleBoost * finale)
+                    * (1f + floodBoost * flood);
 
         for (int i = 0; i < lights.Length; i++)
         {
             var l = lights[i];
             if (l == null) continue;
             l.intensity = baseIntensity[i] * drive;
-            l.color = Color.Lerp(baseColor[i], finaleColor, finale);
+            l.color = Color.Lerp(Color.Lerp(baseColor[i], finaleColor, finale), winTint, flood);
             l.spotAngle = baseAngle[i] * (1f + coneBreath * energy);
         }
 
         if (driveBloom && bloom != null)
-            bloom.intensity.Override(bloomBase + bloomPeak * peak + bloomFinale * finale);
+            bloom.intensity.Override(bloomBase + bloomPeak * peak + bloomFinale * Mathf.Max(finale, flood));
     }
 }

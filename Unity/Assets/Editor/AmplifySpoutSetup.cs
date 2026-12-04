@@ -8,16 +8,16 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 
 /// <summary>
-/// Menu: Echo Chamber > Add TouchDesigner Spout Layer
+/// Menu: AMPLIFY > 3. Add TouchDesigner Spout Layer
 /// Re-runnable. Creates 3 RenderTextures, a "TD Spout" object with one KlakSpout SpoutReceiver per
 /// stream, and wires AmplifyTextureBinder + AmplifyOscExtras onto the object holding CrowdOscReceiver.
 ///
 /// KlakSpout is looked up by reflection so this file compiles even before the package is installed.
-/// Renderers are found by the exact names EchoChamberBuilder gives them (Ribbon_k, EntranceRamp, EntranceScreen).
+/// Renderers are found by the exact names AmplifyBuilder gives them (Ribbon_k, EntranceRamp, EntranceScreen).
 /// </summary>
 public static class AmplifySpoutSetup
 {
-    const string Dir = "Assets/EchoChamber/Generated";
+    const string Dir = "Assets/Amplify/Generated";
     const string RootName = "TD Spout";
 
     // Sender names must match the TouchDesigner script (ENABLE_SPOUT = True).
@@ -30,7 +30,7 @@ public static class AmplifySpoutSetup
         new Stream { label = "Ribbon", sender = "AMPLIFY_Ribbon", rt = "TD_Ribbon", w = 4096, h = 128,  slice = true  },
     };
 
-    [MenuItem("Echo Chamber/Add TouchDesigner Spout Layer")]
+    [MenuItem("AMPLIFY/3. Add TouchDesigner Spout Layer")]
     public static void Run()
     {
         var ctrl = UnityEngine.Object.FindAnyObjectByType<CrowdOscReceiver>();
@@ -122,11 +122,9 @@ public static class AmplifySpoutSetup
 
     static Type FindType(string fullName)
     {
-        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            var t = asm.GetType(fullName, false);
-            if (t != null) return t;
-        }
+        // TypeCache only lists loaded editor-domain types (no stale assemblies, unlike AppDomain)
+        foreach (var t in TypeCache.GetTypesDerivedFrom<UnityEngine.Behaviour>())
+            if (t.FullName == fullName) return t;
         return null;
     }
 

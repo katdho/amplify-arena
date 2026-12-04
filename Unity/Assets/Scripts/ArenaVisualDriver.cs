@@ -1,6 +1,7 @@
 
 // Turns crowd values (from CrowdOscReceiver) into emissive colour/brightness on the arena
 // surfaces, runs the shockwave, and scores the four competing sections.
+// RETURN (Commercial Sandbox): /break/winner + /break/flood pull every surface to the winner's tint.
 
 using UnityEngine;
 
@@ -45,6 +46,10 @@ public class ArenaVisualDriver : MonoBehaviour
     public float waveGain = 1.2f;
     [Range(0f, 1f)] public float peakThreshold = 0.8f;
 
+    [Header("Winner flood (RETURN)")]
+    [Range(0f, 1f)] public float floodStrength = 0.85f;
+    public float floodBoost = 0.5f;          // extra emission (x maxEmission) at full flood
+
     static readonly int EmissionId = Shader.PropertyToID("_EmissionColor");
     MaterialPropertyBlock block;
     Renderer ringRenderer;
@@ -80,13 +85,18 @@ public class ArenaVisualDriver : MonoBehaviour
         Color baseColor = Color.Lerp(heelPalette.Evaluate(sHigh), babyfacePalette.Evaluate(sHigh), sMood);
         float baseIntensity = idleGlow + (sLevel + crowd.peak * peakFlash) * maxEmission;
 
+        // RETURN: the winning section's colour floods the arena
+        float flood = AmplifyShow.WinnerFlood(crowd, out Color winTint);
+        baseColor = Color.Lerp(baseColor, winTint, flood * floodStrength);
+        baseIntensity += flood * floodBoost * maxEmission;
+
         if (surfaces != null)
             foreach (var r in surfaces) Apply(r, baseColor, baseIntensity);
 
-        UpdateZones(a, dt, baseColor);
+        UpdateZones(a, dt, baseColor, flood, winTint);
     }
 
-    void UpdateZones(float a, float dt, Color baseColor)
+    void UpdateZones(float a, float dt, Color baseColor, float flood, Color winTint)
     {
         if (zones == null || zones.Length == 0) return;
 
@@ -107,8 +117,9 @@ public class ArenaVisualDriver : MonoBehaviour
             float rel = share * zones.Length;                       // 1.0 = exactly average
             float mul = Mathf.Clamp(0.6f + 0.4f * rel, 0.6f, 1.6f);
 
-            Color c = Color.Lerp(baseColor, z.tint, tintStrength);
-            float inten = idleGlow + (z.smoothed + crowd.peak * peakFlash) * maxEmission * mul;
+            Color c = Color.Lerp(Color.Lerp(baseColor, z.tint, tintStrength), winTint, flood);
+            float inten = idleGlow + (z.smoothed + crowd.peak * peakFlash) * maxEmission * Mathf.Lerp(mul, 1.4f, flood)
+                        + flood * floodBoost * maxEmission;
 
             if (z.renderers != null)
                 foreach (var r in z.renderers) Apply(r, c, inten);

@@ -14,11 +14,11 @@ public static class AmplifyDressing
     const string MatDir = "Assets/Amplify/Materials";
     const string GenDir = "Assets/Amplify/Generated";
 
-    [MenuItem("Echo Chamber/Add Audience, Screen and Details")]
+    [MenuItem("AMPLIFY/2. Add Audience, Screens and Details")]
     public static void Dress()
     {
         var root = GameObject.Find(RootName);
-        if (root == null) { Warn("Run  Echo Chamber > Build Arena Scene  first."); return; }
+        if (root == null) { Warn("Run  AMPLIFY > 1. Build Arena Scene  first."); return; }
 
         Transform ctrl = root.transform.Find("Amplify_Controller");
         ArenaVisualDriver driver = ctrl != null ? ctrl.GetComponent<ArenaVisualDriver>() : null;
@@ -43,7 +43,7 @@ public static class AmplifyDressing
 
         Transform dress = new GameObject(DressName).transform;
         dress.SetParent(root.transform, false);
-        Undo.RegisterCreatedObjectUndo(dress.gameObject, "Echo Chamber details");
+        Undo.RegisterCreatedObjectUndo(dress.gameObject, "AMPLIFY details");
 
         // Existing driver lists (drop references to destroyed objects)
         var surfList = new List<Renderer>();
@@ -60,7 +60,6 @@ public static class AmplifyDressing
 
         // ---------------- materials ----------------
         Material truss = MakeLit("Dress_Truss", new Color(0.07f, 0.07f, 0.08f), Color.black, false);
-        Material frame = MakeLit("Dress_ScreenFrame", new Color(0.03f, 0.03f, 0.04f), Color.black, false);
         Material led = MakeLit("Dress_LED", new Color(0.05f, 0.05f, 0.06f), Color.white, true);
 
         // ---------------- ring skirt LEDs ----------------
@@ -163,26 +162,8 @@ public static class AmplifyDressing
         orbit.target = root.transform.Find("Ring");
         orbit.radius = 14f; orbit.height = 5.5f; orbit.lookHeight = 1.8f; orbit.degreesPerSecond = 8f;
 
-        // ---------------- jumbotron ----------------
-        Shader unlit = Shader.Find("Universal Render Pipeline/Unlit");
-        Material screenMat = LoadOrCreate("Dress_Screen", unlit != null ? unlit : Shader.Find("Universal Render Pipeline/Lit"));
-        screenMat.SetTexture("_BaseMap", rt);
-        screenMat.SetColor("_BaseColor", new Color(1.15f, 1.15f, 1.15f, 1f));
-        EditorUtility.SetDirty(screenMat);
-
-        const float jy = 12.5f;
-        Prim(PrimitiveType.Cube, "Jumbotron_Frame", dress, new Vector3(0, jy, 0), new Vector3(8f, 5f, 8f), Quaternion.identity, frame);
-        surfList.Add(Led("Jumbotron_Underside", dress, new Vector3(0, jy - 2.55f, 0), new Vector3(7.6f, 0.1f, 7.6f), Quaternion.identity, led));
-
-        // A Quad's visible side faces -Z; rotate each so it faces outward.
-        Quad("Screen_NegZ", dress, new Vector3(0, jy, -4.02f), Quaternion.Euler(0, 0, 0), screenMat);
-        Quad("Screen_PosZ", dress, new Vector3(0, jy, 4.02f), Quaternion.Euler(0, 180, 0), screenMat);
-        Quad("Screen_PosX", dress, new Vector3(4.02f, jy, 0), Quaternion.Euler(0, -90, 0), screenMat);
-        Quad("Screen_NegX", dress, new Vector3(-4.02f, jy, 0), Quaternion.Euler(0, 90, 0), screenMat);
-
-        foreach (float sx in new[] { -3.5f, 3.5f })
-            foreach (float sz in new[] { -3.5f, 3.5f })
-                Prim(PrimitiveType.Cylinder, "Hanger", dress, new Vector3(sx, 15.4f, sz), new Vector3(0.06f, 0.6f, 0.06f), Quaternion.identity, truss);
+        // ---------------- centre-hung board (3 panels per face), overview cam, ring figures ----------------
+        AmplifyScreensSetup.Build(root.transform, receiver, surfList);
 
         // ---------------- audience ----------------
         Shader pshader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
@@ -225,34 +206,29 @@ public static class AmplifyDressing
         AssetDatabase.SaveAssets();
         EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
         Selection.activeGameObject = dress.gameObject;
-        Debug.Log("[Amplify] Added audience, jumbotron, truss and LED trim. Press Play to see the crowd. Save the scene.");
+        Debug.Log("[Amplify] Added audience, centre-hung screens, ring figures, truss and LED trim. Press Play to see the crowd. Save the scene.");
     }
 
-    [MenuItem("Echo Chamber/Remove Audience, Screen and Details")]
+    [MenuItem("AMPLIFY/Remove/Audience, Screens and Details")]
     public static void RemoveDressing()
     {
         var root = GameObject.Find(RootName);
         if (root == null) return;
-        var d = root.transform.Find(DressName);
-        if (d != null)
+        foreach (var n in new[] { DressName, "Amplify_Screens", "Amplify_RingFigures" })
         {
-            Undo.DestroyObjectImmediate(d.gameObject);
-            EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
+            var d = root.transform.Find(n);
+            if (d != null) Undo.DestroyObjectImmediate(d.gameObject);
         }
+        EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
     }
 
     // ------------------------------------------------------------------ helpers
 
-    static void Warn(string msg) { EditorUtility.DisplayDialog("Echo Chamber", msg, "OK"); }
+    static void Warn(string msg) { EditorUtility.DisplayDialog("AMPLIFY", msg, "OK"); }
 
     static Renderer Led(string name, Transform parent, Vector3 pos, Vector3 scale, Quaternion rot, Material mat)
     {
         return Prim(PrimitiveType.Cube, name, parent, pos, scale, rot, mat).GetComponent<Renderer>();
-    }
-
-    static void Quad(string name, Transform parent, Vector3 pos, Quaternion rot, Material mat)
-    {
-        Prim(PrimitiveType.Quad, name, parent, pos, new Vector3(8f, 4.5f, 1f), rot, mat);
     }
 
     static GameObject Prim(PrimitiveType type, string name, Transform parent, Vector3 pos, Vector3 scale, Quaternion rot, Material mat)
