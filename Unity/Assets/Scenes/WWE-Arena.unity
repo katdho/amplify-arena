@@ -34915,6 +34915,7 @@ GameObject:
   - component: {fileID: 1472973147}
   - component: {fileID: 1472973150}
   - component: {fileID: 1472973149}
+  - component: {fileID: 1472973151}
   m_Layer: 0
   m_Name: Amplify_Controller
   m_TagString: Untagged
@@ -35385,6 +35386,28 @@ MonoBehaviour:
     flipV: 0
     gain: 1.4
   arenaCenter: {x: 0, y: 0, z: 0}
+--- !u!114 &1472973151
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1472973145}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7ab80b47b900907488266d8974c78746, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::AmplifyHud
+  rx: {fileID: 0}
+  energyCamFeed: {fileID: 8400000, guid: b46cb4ee33d894f4ea43198340bca3b6, type: 2}
+  toggleHudKey: 72
+  togglePipKey: 80
+  showShockwaveCallout: 1
+  startWithPip: 0
+  barScale: 2
+  barSmoothing: 0.25
+  leadThreshold: 0.28
+  energyMemory: 8
 --- !u!1 &1475855713
 GameObject:
   m_ObjectHideFlags: 0
@@ -40676,6 +40699,7 @@ GameObject:
   - component: {fileID: 1731574804}
   - component: {fileID: 1731574803}
   - component: {fileID: 1731574806}
+  - component: {fileID: 1731574807}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -40801,6 +40825,41 @@ MonoBehaviour:
     m_VarianceClampScale: 0.9
     m_ContrastAdaptiveSharpening: 0
   m_Version: 2
+--- !u!114 &1731574807
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1731574802}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 00fd92b8153c0934c92aadad87df4955, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::AmplifyCameraRig
+  rx: {fileID: 0}
+  presets:
+  - name: Wide
+    key: 90
+    position: {x: 0, y: 14, z: -24}
+    lookAt: {x: 0, y: 2, z: 8}
+  - name: Front row
+    key: 88
+    position: {x: -4, y: 3, z: -27}
+    lookAt: {x: 0, y: 2.5, z: 0}
+  - name: Upper bowl
+    key: 67
+    position: {x: 0, y: 8, z: -40}
+    lookAt: {x: 0, y: 3, z: 5}
+  - name: Broadcast
+    key: 86
+    position: {x: 22, y: 6, z: -12}
+    lookAt: {x: 0, y: 2, z: 4}
+  moveTime: 1.5
+  snapToFirstOnStart: 1
+  autoCut: 1
+  autoCutKey: 75
+  cutEvery: 11
 --- !u!1 &1732737210
 GameObject:
   m_ObjectHideFlags: 0
