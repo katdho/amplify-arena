@@ -101,7 +101,7 @@ public static class AmplifyDressing
         }
 
         // ---------------- lighting truss (ring + cross beams) ----------------
-        const float trussR = 12f, trussY = 16f;
+        const float trussR = 16f, trussY = 20f;   // high and wide enough to clear the centre-hung board
         const int trussSegs = 24;
         for (int i = 0; i < trussSegs; i++)
         {
@@ -147,7 +147,8 @@ public static class AmplifyDressing
         // ---------------- render texture + Arena Energy Cam ----------------
         string rtPath = GenDir + "/EnergyCamFeed.renderTexture";
         AssetDatabase.DeleteAsset(rtPath);
-        var rt = new RenderTexture(1280, 720, 24) { name = "EnergyCamFeed" };
+        var rt = new RenderTexture(AmplifyScreensSetup.ScreenW, AmplifyScreensSetup.ScreenH, 24) { name = "EnergyCamFeed" };
+        AmplifyScreensSetup.ConfigureRT(rt, AmplifyScreensSetup.ScreenW, AmplifyScreensSetup.ScreenH);
         AssetDatabase.CreateAsset(rt, rtPath);
 
         var camGO = new GameObject("Arena Energy Cam");

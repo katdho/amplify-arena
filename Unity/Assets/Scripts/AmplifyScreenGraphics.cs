@@ -248,13 +248,13 @@ public class AmplifyScreenGraphics : MonoBehaviour
             cells[i] = Img(root, "Cell" + i, x, y0, cellW, cellH, new Color(0f, 0f, 0f, 0.55f));
             Color c = AmplifyShow.Tints[i];
             Txt(root, "Letter" + i, x + 12, y0 + 4, 90, 90, 84, TextAnchor.MiddleLeft, c).text = AmplifyShow.Letters[i];
-            pcts[i] = Txt(root, "Pct" + i, x + 100, y0 + 10, cellW - 112, 80, 64, TextAnchor.MiddleRight, Color.white);
+            pcts[i] = Txt(root, "Pct" + i, x + 100, y0 + 6, cellW - 112, 90, 80, TextAnchor.MiddleRight, Color.white);
             Img(root, "Track" + i, x + 14, y0 + 104, cellW - 28, 34, new Color(1f, 1f, 1f, 0.12f));
             fills[i] = Img(root, "Fill" + i, x + 14, y0 + 104, cellW - 28, 34, c);
             fills[i].type = Image.Type.Filled;
             fills[i].fillMethod = Image.FillMethod.Horizontal;
             fills[i].sprite = WhiteSprite();
-            tags[i] = Txt(root, "Tag" + i, x + 14, y0 + 140, cellW - 28, 46, 40, TextAnchor.MiddleLeft, Color.white);
+            tags[i] = Txt(root, "Tag" + i, x + 14, y0 + 140, cellW - 28, 46, 46, TextAnchor.MiddleLeft, Color.white);
         }
     }
 

@@ -25,11 +25,20 @@ public static class AmplifyScreensSetup
     const string MatDir = "Assets/Amplify/Materials";
     const string GenDir = "Assets/Amplify/Generated";
 
-    // centre-hung board
-    const float JY = 12.8f;           // board centre height
-    const float Half = 7.15f;         // half width of the (square) board
-    const float BoardH = 3.7f;
-    const float SideW = 4.0f, SideH = 2.25f, MainW = 5.6f, MainH = 3.15f, Gap = 0.15f;
+    // centre-hung board. Panels are 1.5x the first version so they read from the seats and on camera.
+    // The board hangs high enough that the overview orbit (r 30, h 34) and the Wide camera still see the ring
+    // underneath it, and below the raised truss (AmplifyDressing, y 20, r 16).
+    const float SideW = 6.0f, SideH = 3.375f, MainW = 8.4f, MainH = 4.725f, Gap = 0.2f;
+    const float Half = MainW * 0.5f + Gap + SideW + 0.4f;   // half width of the (square) board, about 10.8
+    const float BoardH = 5.4f;
+    const float JY = 15.5f;           // board centre height (bottom about 12.8, top about 18.2)
+    const float TrussY = 20f;         // must match AmplifyDressing
+
+    // ring figures: stylised, bigger than life so they read on the wide shots
+    const float FigScale = 1.5f;
+
+    // screen textures: 1080p, mipmapped + anisotropic so panels stay sharp when seen small or at an angle
+    public const int ScreenW = 1920, ScreenH = 1080;
 
     static readonly string[] OldJumbotron =
         { "Jumbotron_Frame", "Jumbotron_Underside", "Screen_NegZ", "Screen_PosZ", "Screen_PosX", "Screen_NegX", "Hanger" };
@@ -84,24 +93,26 @@ public static class AmplifyScreensSetup
         Transform ring = root.Find("Ring");
 
         // ---- render textures
-        var infoRT = MakeRT("Screen_Info", 1280, 720, 24);
-        var energyRT = MakeRT("Screen_Energy", 1280, 720, 24);
-        var overviewRT = MakeRT("OverviewFeed", 1920, 1080, 24);
+        var infoRT = MakeRT("Screen_Info", ScreenW, ScreenH, 24);
+        var energyRT = MakeRT("Screen_Energy", ScreenW, ScreenH, 24);
+        var overviewRT = MakeRT("OverviewFeed", ScreenW, ScreenH, 24);
 
         // ---- Arena Overview Cam (centre panel): bird's-eye orbit of the whole bowl.
-        // Kept below the board's sight line (height/radius < 1.46) so the board never blocks the ring.
+        // Kept below the board's sight line even at the board's corners (height/radius < 0.83),
+        // so the board never blocks the ring from any angle of the orbit.
         var ovGO = new GameObject("Arena Overview Cam");
         ovGO.transform.SetParent(screens, false);
         var ov = ovGO.AddComponent<Camera>();
         ov.targetTexture = overviewRT;
-        ov.fieldOfView = 60f;
+        ov.fieldOfView = 65f;
         ov.farClipPlane = 300f;
         ov.clearFlags = CameraClearFlags.SolidColor;
         ov.backgroundColor = Color.black;
         ov.GetUniversalAdditionalCameraData().renderPostProcessing = true;
+        ov.GetUniversalAdditionalCameraData().antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
         var orbit = ovGO.AddComponent<OrbitCamera>();
         orbit.target = ring;
-        orbit.radius = 30f; orbit.height = 34f; orbit.lookHeight = 0f; orbit.degreesPerSecond = 6f; orbit.startAngle = 180f;
+        orbit.radius = 38f; orbit.height = 28f; orbit.lookHeight = 0f; orbit.degreesPerSecond = 6f; orbit.startAngle = 180f;
         orbit.closeRadius = 12f; orbit.closeHeight = 5f; orbit.closeLookHeight = 1.6f; orbit.closeDegreesPerSecond = 14f;
 
         // ---- Arena Energy Cam (right panel): reuse the dressing's camera, or make one
@@ -110,7 +121,7 @@ public static class AmplifyScreensSetup
             if (c.name == "Arena Energy Cam") { energyCam = c; break; }
         if (energyCam == null)
         {
-            var feed = MakeRT("EnergyCamFeed", 1280, 720, 24);
+            var feed = MakeRT("EnergyCamFeed", ScreenW, ScreenH, 24);
             var ecGO = new GameObject("Arena Energy Cam");
             ecGO.transform.SetParent(screens, false);
             energyCam = ecGO.AddComponent<Camera>();
@@ -120,6 +131,8 @@ public static class AmplifyScreensSetup
             energyCam.GetUniversalAdditionalCameraData().renderPostProcessing = true;
         }
         energyCam.fieldOfView = 42f;
+        if (energyCam.targetTexture != null) ConfigureRT(energyCam.targetTexture, ScreenW, ScreenH);
+        energyCam.GetUniversalAdditionalCameraData().antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
         var oldOrbit = energyCam.GetComponent<OrbitCamera>();
         if (oldOrbit != null) oldOrbit.enabled = false;
         var director = energyCam.GetComponent<EnergyCamDirector>();
@@ -157,7 +170,11 @@ public static class AmplifyScreensSetup
         }
         foreach (float sx in new[] { -6f, 6f })
             foreach (float sz in new[] { -6f, 6f })
-                Prim(PrimitiveType.Cylinder, "Hanger", board, new Vector3(sx, 15.3f, sz), new Vector3(0.06f, 0.7f, 0.06f), Quaternion.identity, truss);
+            {
+                float top = JY + BoardH * 0.5f;
+                Prim(PrimitiveType.Cylinder, "Hanger", board, new Vector3(sx * 1.35f, (top + TrussY) * 0.5f, sz * 1.35f),
+                     new Vector3(0.08f, (TrussY - top) * 0.5f, 0.08f), Quaternion.identity, truss);
+            }
 
         // ---- graphics for the left / right panels
         var gfx = screens.gameObject.AddComponent<AmplifyScreenGraphics>();
@@ -169,6 +186,23 @@ public static class AmplifyScreensSetup
         EditorUtility.SetDirty(gfx);
 
         BuildFigures(root, receiver);
+        UpdateCameraRig();
+    }
+
+    // The rig's presets are saved in the scene, so new defaults in code would not reach it: set them here.
+    static void UpdateCameraRig()
+    {
+        var main = Camera.main;
+        var rig = main != null ? main.GetComponent<AmplifyCameraRig>() : null;
+        if (rig == null) return;
+        rig.arenaSeat = new AmplifyCameraRig.Preset
+            { name = "Fan seat", position = new Vector3(-12f, 5.6f, -31f), lookAt = new Vector3(0f, 8.5f, 0f) };
+        var list = new List<AmplifyCameraRig.Preset>(rig.presets ?? new AmplifyCameraRig.Preset[0]);
+        list.RemoveAll(p => p != null && p.name == "Board");
+        list.Add(new AmplifyCameraRig.Preset
+            { name = "Board", key = 'N', position = new Vector3(0f, 10f, -28f), lookAt = new Vector3(0f, 14f, -Half) });
+        rig.presets = list.ToArray();
+        EditorUtility.SetDirty(rig);
     }
 
     // ------------------------------------------------------------------ ring figures
@@ -189,6 +223,7 @@ public static class AmplifyScreensSetup
 
         var rf = figs.gameObject.AddComponent<RingFigures>();
         rf.rx = receiver;
+        rf.hostHiddenDepth = 2.2f * FigScale;          // keeps the bigger host fully under the canvas until the break
         rf.host = Figure("Host", figs, host, hostTrim, new Vector3(0f, -0.9f, -0.6f), true, 0.9f);
         rf.wrestlerA = Figure("Wrestler_A", figs, body, redT, new Vector3(-1.1f, 1.3f, 0f), false, 1.15f);
         rf.wrestlerB = Figure("Wrestler_B", figs, body, blueT, new Vector3(1.1f, 1.3f, 0f), false, 1.15f);
@@ -201,13 +236,18 @@ public static class AmplifyScreensSetup
         var t = new GameObject(name).transform;
         t.SetParent(parent, false);
         t.localPosition = pos;
+        var body = new GameObject("Model").transform;           // scaled child, so RingFigures moves an unscaled root
+        body.SetParent(t, false);
+        body.localScale = Vector3.one * FigScale;
+        parent = t;
+        t = body;
         Prim(PrimitiveType.Capsule, "Body", t, new Vector3(0, 0.8f, 0), new Vector3(0.5f * bulk, 0.8f, 0.38f * bulk), Quaternion.identity, bodyMat);
         Prim(PrimitiveType.Sphere, "Head", t, new Vector3(0, 1.78f, 0), Vector3.one * 0.3f, Quaternion.identity, bodyMat);
         Prim(PrimitiveType.Cube, "Trim", t, new Vector3(0, 0.95f, 0), new Vector3(0.52f * bulk, 0.14f, 0.4f * bulk), Quaternion.identity, trim);
         Prim(PrimitiveType.Cube, "Chest", t, new Vector3(0, 1.3f, 0.17f * bulk), new Vector3(0.28f, 0.22f, 0.06f), Quaternion.identity, trim);   // shows which way they face
         if (mic)
             Prim(PrimitiveType.Cylinder, "Mic", t, new Vector3(0.2f, 1.6f, 0.22f), new Vector3(0.05f, 0.1f, 0.05f), Quaternion.Euler(60, 0, 0), trim);
-        return t;
+        return parent;
     }
 
     // ------------------------------------------------------------------ helpers
@@ -220,10 +260,27 @@ public static class AmplifyScreensSetup
         var rt = AssetDatabase.LoadAssetAtPath<RenderTexture>(path);
         if (rt == null)
         {
-            rt = new RenderTexture(w, h, depth) { name = name, useMipMap = false, wrapMode = TextureWrapMode.Clamp };
+            rt = new RenderTexture(w, h, depth) { name = name };
+            ConfigureRT(rt, w, h);
             AssetDatabase.CreateAsset(rt, path);
         }
+        else ConfigureRT(rt, w, h);                    // upgrades textures made by an earlier version
         return rt;
+    }
+
+    /// <summary>Size + mipmaps + trilinear/anisotropic filtering. Mipmaps stop text and thin lines from
+    /// breaking up into pixels when a panel is seen small (far seats, wide shots) or at an angle.</summary>
+    public static void ConfigureRT(RenderTexture rt, int w, int h)
+    {
+        rt.Release();
+        rt.width = w;
+        rt.height = h;
+        rt.useMipMap = true;
+        rt.autoGenerateMips = true;
+        rt.filterMode = FilterMode.Trilinear;
+        rt.anisoLevel = 8;
+        rt.wrapMode = TextureWrapMode.Clamp;
+        EditorUtility.SetDirty(rt);
     }
 
     static Material ScreenMat(string name, Texture tex)
