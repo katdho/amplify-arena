@@ -196,18 +196,15 @@ public static class AmplifyScreensSetup
     }
 
     // The rig's presets are saved in the scene, so new defaults in code would not reach it: set them here.
+    // Every shot either shows the WHOLE board (top not cut off, ring visible underneath it) or keeps the
+    // board completely out of frame (Ringside). Checked against a 60-degree 16:9 camera.
     static void UpdateCameraRig()
     {
         var main = Camera.main;
         var rig = main != null ? main.GetComponent<AmplifyCameraRig>() : null;
         if (rig == null) return;
-        rig.arenaSeat = new AmplifyCameraRig.Preset
-            { name = "Fan seat", position = new Vector3(-12f, 5.6f, -31f), lookAt = new Vector3(0f, 8.5f, 0f) };
-        var list = new List<AmplifyCameraRig.Preset>(rig.presets ?? new AmplifyCameraRig.Preset[0]);
-        list.RemoveAll(p => p != null && p.name == "Board");
-        list.Add(new AmplifyCameraRig.Preset
-            { name = "Board", key = 'N', position = new Vector3(0f, 10f, -28f), lookAt = new Vector3(0f, 14f, -Half) });
-        rig.presets = list.ToArray();
+        rig.presets = AmplifyCameraRig.DefaultPresets();
+        rig.arenaSeat = AmplifyCameraRig.DefaultArenaSeat();
         EditorUtility.SetDirty(rig);
     }
 

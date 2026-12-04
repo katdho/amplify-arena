@@ -2,12 +2,13 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// Top-left corner label for the demo video: says plainly where the show is, in BOTH Arena and Broadcast view.
-///   LIVE · MATCH IN PROGRESS        + match time
+/// Top-left corner label for the demo video: says plainly which PHASE the show is in, in BOTH views.
+/// (Match status and match time are on the board's left screen, so the banner does not repeat them.)
+///   LIVE
 ///   COMMERCIAL IN  (flash) → COMMERCIAL BREAK   + phase and T-clock, plus a 5-step strip
 ///        IN · CHALLENGE · AMBIENT · COUNTDOWN · OUT  with the current step lit
 ///   COMMERCIAL OUT (flash) → BACK TO LIVE   + the winning section
-///   MAIN EVENT FINALE
+///   FINALE
 /// Builds its own overlay canvas at runtime; drawn above the HUD and the zoom overlay.
 /// Key: L = hide / show (Game view needs focus).
 /// </summary>
@@ -81,8 +82,8 @@ public class AmplifyPhaseBanner : MonoBehaviour
             head = "BACK TO LIVE";
             bg = winner >= 0 ? Color.Lerp(AmplifyShow.Tints[winner], Color.black, 0.35f) : new Color(0f, 0f, 0f, 0.8f);
         }
-        else if (stage == AmplifyShow.Finale) { head = "MAIN EVENT FINALE"; bg = new Color(0.55f, 0.42f, 0.1f, 0.95f); }
-        else { head = "LIVE · MATCH IN PROGRESS"; bg = new Color(0f, 0f, 0f, 0.8f); showDot = true; }
+        else if (stage == AmplifyShow.Finale) { head = "FINALE"; bg = new Color(0.55f, 0.42f, 0.1f, 0.95f); }
+        else { head = "LIVE"; bg = new Color(0f, 0f, 0f, 0.8f); showDot = true; }
 
         headText.text = head;
         headBg.color = bg;
@@ -96,12 +97,15 @@ public class AmplifyPhaseBanner : MonoBehaviour
         string sub;
         switch (stage)
         {
-            case AmplifyShow.Live: sub = "MATCH TIME  " + AmplifyShow.ClockUp(AmplifyShow.MatchSeconds(rx)); break;
-            case AmplifyShow.Finale: sub = "MATCH TIME  " + AmplifyShow.ClockUp(AmplifyShow.MatchSeconds(rx)); break;
+            case AmplifyShow.Live:
+            case AmplifyShow.Finale: sub = ""; break;              // phase only: match info is on the left screen
             case AmplifyShow.Return: sub = winner >= 0 ? "SECTION " + AmplifyShow.Letters[winner] + " WINS THE ARENA" : "MATCH RESUMES"; break;
             default: sub = AmplifyShow.StageNames[stage] + "   ·   T-" + AmplifyShow.Clock(rem); break;
         }
         subText.text = sub;
+        subBg.gameObject.SetActive(sub.Length > 0);
+        float headW = flashing || sub.Length > 0 ? W : Mathf.Min(W, headText.preferredWidth + (showDot ? 90f : 50f));
+        headRT.sizeDelta = new Vector2(headW, headRT.sizeDelta.y);   // LIVE / FINALE: a compact tag
 
         // ---- break progress strip
         bool showSteps = AmplifyShow.InBreak(stage) || stage == AmplifyShow.Return;

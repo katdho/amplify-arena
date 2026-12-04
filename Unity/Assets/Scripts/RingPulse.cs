@@ -14,10 +14,12 @@ using UnityEngine;
 ///   FINALE      bright gold breathing
 ///   Crowd peak  (/crowd/peak, i.e. every shockwave): the beat restarts on the hit and runs fast while it decays
 ///
-/// THRESHOLD: the ring only pulses once the crowd's energy (surge above its own baseline, or a peak)
-/// reaches Pulse Threshold. Below it the ring sits at steady, dim lighting: no pulse, mood colour.
-/// The gate has hysteresis + a minimum hold so it does not flicker on and off. The winner flood (RETURN)
-/// and the FINALE always light the ring.
+/// THRESHOLD (loudness): the ring only pulses when the crowd is LOUDER than Threshold Db. The level is
+/// /crowd/db from TouchDesigner (real dBFS, before automatic gain), lowered by the show's current gain
+/// (/crowd/arc) so the quiet match / break-in / ambient phases stay calm. -15 dB = the average loudness of
+/// the crowd loop (actual_crowd_loop.wav). Below the threshold: steady, dim lighting and NO pulsing at all,
+/// in every phase (including the countdown, winner flood and finale). Hysteresis + a minimum hold stop it
+/// flickering at the edge. Without TouchDesigner (simulated data) the gate falls back to /crowd/energy.
 ///
 /// Pulse rate is capped at 3 per second (photosensitivity guidance). Needs no wiring: it finds the light and
 /// renderers by name. Runs after ArenaVisualDriver, so it owns the ring LEDs' emission;
@@ -36,11 +38,18 @@ public class RingPulse : MonoBehaviour
     public string ringSpotName = "Ring Spot";
     public string[] ledPrefixes = { "Apron_", "Skirt_" };
 
-    [Header("Threshold")]
-    [Tooltip("Crowd energy (0..1, /crowd/energy or /crowd/peak) needed before the ring starts pulsing.")]
-    [Range(0f, 1f)] public float pulseThreshold = 0.25f;
-    [Tooltip("Pulsing stops again when energy falls below threshold x this.")]
-    [Range(0.1f, 1f)] public float releaseRatio = 0.6f;
+    [Header("Threshold (loudness)")]
+    [Tooltip("Pulse only when crowd loudness is above this, dBFS. -15 = average of the crowd loop recording. " +
+             "Higher = only the loudest moments pulse.")]
+    [Range(-40f, 0f)] public float thresholdDb = -15f;
+    [Tooltip("Pulsing stops again when loudness falls this many dB below the threshold.")]
+    public float releaseDb = 2f;
+    [Tooltip("Lower the measured loudness by the show's gain (/crowd/arc), so the match / break-in / ambient phases stay calm.")]
+    public bool applyShowGain = true;
+    [Tooltip("Read-only: loudness the gate is using right now, dBFS.")]
+    public float currentDb = -100f;
+    [Tooltip("Fallback only (no TouchDesigner): /crowd/energy needed to pulse.")]
+    [Range(0f, 1f)] public float fallbackEnergyThreshold = 0.3f;
     [Tooltip("Once pulsing starts it keeps going at least this long, seconds.")]
     public float minHold = 1.5f;
     [Tooltip("Seconds to fade between dim-steady and pulsing.")]
@@ -134,15 +143,27 @@ public class RingPulse : MonoBehaviour
         rate = Mathf.Min(rate, maxRate);
         depth = Mathf.Clamp01(depth);
 
-        // ---- threshold gate (hysteresis + minimum hold)
-        float signal = Mathf.Max(energy, peak);
+        // ---- loudness gate (hysteresis + minimum hold). Below the threshold: no pulsing at all.
+        bool haveDb = rx.receivingOsc && rx.Has("/crowd/db");
+        bool over, under;
+        if (haveDb)
+        {
+            currentDb = rx.Get("/crowd/db", -100f);
+            if (applyShowGain) currentDb += 20f * Mathf.Log10(Mathf.Max(0.001f, rx.Get("/crowd/arc", 1f)));
+            over = currentDb >= thresholdDb;
+            under = currentDb < thresholdDb - releaseDb;
+        }
+        else
+        {
+            currentDb = -100f;
+            over = energy >= fallbackEnergyThreshold;
+            under = energy < fallbackEnergyThreshold * 0.6f;
+        }
         gateHeld += dt;
-        if (!pulsing && signal >= pulseThreshold) { pulsing = true; gateHeld = 0f; beat = 0f; }   // first hit lands now
-        else if (pulsing && signal < pulseThreshold * releaseRatio && gateHeld >= minHold) pulsing = false;
+        if (!pulsing && over) { pulsing = true; gateHeld = 0f; beat = 0f; }       // first hit lands now
+        else if (pulsing && under && gateHeld >= minHold) pulsing = false;
         gateAmt = Mathf.MoveTowards(gateAmt, pulsing ? 1f : 0f, dt / Mathf.Max(0.01f, gateFade));
         float open = gateAmt;
-        if (stage == AmplifyShow.Finale) open = 1f;              // main-event close always lights the ring
-        open = Mathf.Max(open, flood);                            // so does the winner flood
         depth *= open;
 
         // ---- beat: sharp hit, exponential fall. Restarts on every crowd peak; locked to the clock in the countdown.
@@ -161,6 +182,7 @@ public class RingPulse : MonoBehaviour
         // ---- overall drive (fast up, slower down)
         float full = bed * (0.55f + 0.45f * level) + 0.45f * energy + 0.6f * peak + 0.5f * flood;
         float target = Mathf.Lerp(dimBrightness, full, open);     // below the threshold: steady and dim
+        target = Mathf.Max(target, dimBrightness + 0.6f * flood); // the winner flood still lights the ring (no pulse)
         float tau = target > drive ? attack : release;
         drive += (target - drive) * (1f - Mathf.Exp(-dt / Mathf.Max(0.01f, tau)));
         float pulse = (1f - troughDepth * depth) + troughDepth * depth * 1.6f * hit;
@@ -171,6 +193,7 @@ public class RingPulse : MonoBehaviour
         Color hitCol = PhaseColour(stage, baseCol, winTint, flood);
         hitCol = Color.Lerp(hitCol, Color.white, 0.5f * peak);                       // peaks flash hot
         Color want = Color.Lerp(baseCol, hitCol, Mathf.Clamp01(0.35f + 0.65f * hit) * open);
+        if (flood > 0f) want = Color.Lerp(want, winTint, flood);  // winner colour even when it is not pulsing
         colour = Color.Lerp(colour, want, 1f - Mathf.Exp(-dt / Mathf.Max(0.01f, colourTime * (1f - 0.8f * hit))));
 
         // ---- apply

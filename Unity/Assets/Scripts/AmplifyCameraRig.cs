@@ -11,7 +11,7 @@ using UnityEngine.UI;
 ///   Q = switch Arena / Broadcast view
 ///   J = zoom into the centre screen of the board (the overview feed fills the frame and the overview
 ///       orbit moves in close to the ring). J again pulls back out.
-///   Z = Wide   X = Front row   C = Upper bowl   V = Broadcast angle   K = auto-cut on / off
+///   Z = Wide   X = Ringside   C = Upper bowl   V = Broadcast angle   N = Board close-up   K = auto-cut on / off
 ///
 /// Auto-cut (broadcast view only): steps to the next preset every cutEvery seconds during CHALLENGE (2)
 /// and COUNTDOWN (4). RETURN (5) and FINALE (6) cut to Wide. Pressing a preset key restarts the timer.
@@ -34,19 +34,26 @@ public class AmplifyCameraRig : MonoBehaviour
     public AmplifyHud hud;
 
     [Header("Presets (tune in the Scene view, then copy values back)")]
-    public Preset[] presets =
+    public Preset[] presets = DefaultPresets();
+
+    /// <summary>Shots framed so the centre-hung board is either whole (top not cut off) or fully out of frame.</summary>
+    public static Preset[] DefaultPresets() => new[]
     {
-        new Preset { name = "Wide",      key = 'Z', position = new Vector3(0f, 14f, -24f), lookAt = new Vector3(0f, 2f, 8f) },
-        new Preset { name = "Front row", key = 'X', position = new Vector3(-4f, 3f, -27f), lookAt = new Vector3(0f, 2.5f, 0f) },
-        new Preset { name = "Upper bowl",key = 'C', position = new Vector3(0f, 8f, -40f),  lookAt = new Vector3(0f, 3f, 5f) },
-        new Preset { name = "Broadcast", key = 'V', position = new Vector3(22f, 6f, -12f), lookAt = new Vector3(0f, 2f, 4f) },
+        new Preset { name = "Wide",       key = 'Z', position = new Vector3(0f, 11f, -29f),  lookAt = new Vector3(0f, 8.2f, 0f) },
+        new Preset { name = "Ringside",   key = 'X', position = new Vector3(-4f, 5f, -14f),  lookAt = new Vector3(0f, 1.2f, 0f) },
+        new Preset { name = "Upper bowl", key = 'C', position = new Vector3(0f, 8f, -40f),   lookAt = new Vector3(0f, 3f, 5f) },
+        new Preset { name = "Broadcast",  key = 'V', position = new Vector3(31f, 7.5f, -21f), lookAt = new Vector3(0f, 8f, 0f) },
+        new Preset { name = "Board",      key = 'N', position = new Vector3(0f, 10f, -28f),  lookAt = new Vector3(0f, 14f, -10.8f) },
     };
+
+    public static Preset DefaultArenaSeat() =>
+        new Preset { name = "Fan seat", position = new Vector3(-12f, 5.6f, -31f), lookAt = new Vector3(0f, 8.5f, 0f) };
 
     [Header("Views")]
     public View view = View.Broadcast;
     public char viewKey = 'Q';
     [Tooltip("Arena view: a fan's seat in the mid bowl, looking at the ring with the board in frame.")]
-    public Preset arenaSeat = new Preset { name = "Fan seat", position = new Vector3(-12f, 5.6f, -31f), lookAt = new Vector3(0f, 6.5f, 0f) };
+    public Preset arenaSeat = DefaultArenaSeat();
 
     [Header("Zoom into the centre screen")]
     public char zoomKey = 'J';

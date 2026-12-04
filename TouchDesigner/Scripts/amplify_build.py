@@ -36,6 +36,7 @@ OSC CONTRACT (matches CrowdOscReceiver.cs in the Unity project, UDP 127.0.0.1:70
   /break/winner      -1 none, 0..3 = section A..D (locked at the commercial-out cue)
   /break/flood       0..1 winner-colour flood during RETURN
   /sectionA/score .. /sectionD/score   share of crowd energy 0..1 (break total in the break, last 8 s otherwise)
+  /crowd/db          crowd loudness in dBFS (before automatic gain; about -15 on average for the crowd loop)
   (Renaming the Unity project or its C# classes does not change these addresses.)
 """
 import os
@@ -159,7 +160,7 @@ COMP_PATH = '__COMP_PATH__'
 
 CHANNELS = ['level', 'low', 'mid', 'high', 'peak', 'mood', 'energy', 'phase', 'arc',
             'secA', 'secB', 'secC', 'secD', 'time', 'finale', 'stage',
-            'remaining', 'winner', 'flood', 'accel', 'scoreA', 'scoreB', 'scoreC', 'scoreD']
+            'remaining', 'winner', 'flood', 'accel', 'scoreA', 'scoreB', 'scoreC', 'scoreD', 'db']
 
 OSC_MAP = {
     'level': '/crowd/level', 'low': '/crowd/low', 'mid': '/crowd/mid', 'high': '/crowd/high',
@@ -171,6 +172,7 @@ OSC_MAP = {
     'remaining': '/break/remaining', 'winner': '/break/winner', 'flood': '/break/flood',
     'scoreA': '/sectionA/score', 'scoreB': '/sectionB/score',
     'scoreC': '/sectionC/score', 'scoreD': '/sectionD/score',
+    'db': '/crowd/db',
 }
 
 STAGE_IDS = {'off': 0, 'armed': 0, 'live': 0, 'intro': 1, 'challenge': 2, 'ambient': 3,
@@ -219,6 +221,7 @@ def reset():
         arc_t0=None, arc_phase='off', next_wave=0.0, last_count=99,
         remaining=0.0, flood=0.0, accel=1.0,
         live_e=[0.0] * 4, brk_e=[0.0] * 4, winner=-1,
+        rms_sm=0.0, db=-100.0,
         boost=[0.0, 0.0, 0.0, 0.0], next_boost=0.0, boost_idx=0,
         mood=0.5, phase=0.0,
         fin=0.0, fin_prev=False,
@@ -528,9 +531,11 @@ def step():
     master = float(P.Mastergain.eval())
 
     # ---- 1. bands (0..1) -------------------------------------------------
+    raw_rms = 0.0
     if src == 'synth':
         norm = [clamp01(v) for v in synth(T)]
         S['info'] = 'synthetic crowd'
+        raw_rms = 0.03 + 0.25 * norm[0]                     # stand-in loudness so /crowd/db still moves
     else:
         raw = read_bands(comp)
         if raw is None:
@@ -540,6 +545,13 @@ def step():
             S['info'] = 'no audio data (is audio playing?)'
         else:
             norm = [agc(S['ref'], k, x, dt) for k, x in zip(('level', 'low', 'mid', 'high'), raw)]
+            raw_rms = raw[0]
+
+    # ---- 1b. absolute loudness in dBFS (before automatic gain, so it is a real level).
+    # Same smoothing as the analysis that set Unity's RingPulse threshold (crowd loop average = -15 dBFS).
+    tau_db = 0.05 if raw_rms > S['rms_sm'] else 0.5
+    S['rms_sm'] += (raw_rms - S['rms_sm']) * (1.0 - math.exp(-dt / tau_db))
+    S['db'] = 20.0 * math.log10(max(S['rms_sm'], 1e-5))
     keys = ('level', 'low', 'mid', 'high')
     for k, x in zip(keys, norm):
         S['sm'][k] = attack_release(S['sm'][k], clamp01(x * sens), dt, 0.04, 0.35)
@@ -655,6 +667,7 @@ def step():
         'secA': secs[0], 'secB': secs[1], 'secC': secs[2], 'secD': secs[3], 'time': T, 'finale': fin, 'stage': stage,
         'remaining': S['remaining'], 'winner': float(S['winner']), 'flood': S['flood'], 'accel': S['accel'],
         'scoreA': scores[0], 'scoreB': scores[1], 'scoreC': scores[2], 'scoreD': scores[3],
+        'db': S['db'],
     }
     S['out'] = out
 
@@ -685,14 +698,14 @@ def step():
             rem = int(math.ceil(S['remaining']))
             st.text = (
                 'source   : %s   (%s)\n'
-                'level    : %.2f   low %.2f  mid %.2f  high %.2f\n'
+                'level    : %.2f   low %.2f  mid %.2f  high %.2f   loudness %.1f dBFS\n'
                 'energy   : %.2f   baseline %.2f   (peak fires at %.2f)\n'
                 'peak     : %.2f   mood %.2f\n'
                 'sandbox  : %-9s  T-%d:%02d   gain %.2f   flood %.2f   finale %.2f\n'
                 'scores   : A %2d%%  B %2d%%  C %2d%%  D %2d%%   winner %s\n'
                 'sections : [%s]  A %.2f  B %.2f  C %.2f  D %.2f\n'
                 'osc      : %s -> %s:%s'
-            ) % (src, S['info'], out['level'], low, mid, high, energy, S['baseline'], thr,
+            ) % (src, S['info'], out['level'], low, mid, high, S['db'], energy, S['baseline'], thr,
                  out['peak'], out['mood'], STAGE_NAMES[int(stage)], rem // 60, rem % 60,
                  gain, S['flood'], fin,
                  round(scores[0] * 100), round(scores[1] * 100), round(scores[2] * 100), round(scores[3] * 100),
@@ -1177,7 +1190,7 @@ def build():
     vals = mk(constantCHOP, 'out_vals', 200, 225)
     chans = ['level', 'low', 'mid', 'high', 'peak', 'mood', 'energy', 'phase', 'arc',
              'secA', 'secB', 'secC', 'secD', 'time', 'finale', 'stage',
-             'remaining', 'winner', 'flood', 'accel', 'scoreA', 'scoreB', 'scoreC', 'scoreD']
+             'remaining', 'winner', 'flood', 'accel', 'scoreA', 'scoreB', 'scoreC', 'scoreD', 'db']
     for (pn, pv), n in zip(const_pars(vals, len(chans)), chans):
         if pn is None or pv is None:
             warn('out_vals: could not find name/value parameters for channel "%s"' % n)

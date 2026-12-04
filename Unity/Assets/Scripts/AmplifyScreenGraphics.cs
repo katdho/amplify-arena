@@ -42,7 +42,7 @@ public class AmplifyScreenGraphics : MonoBehaviour
     Font font;
     // left panel
     Text stageText, clockText, bigCountText, promptText, winText, liveText, sandboxTag, matchClockText;
-    Image topBar, liveDot, countRing;
+    Image topBar, liveDot, countRing, captionPlate;
     // right panel
     Text camLabelText;
     readonly Image[] fills = new Image[4];
@@ -84,7 +84,7 @@ public class AmplifyScreenGraphics : MonoBehaviour
         float t = Time.time;
 
         stageText.text = AmplifyShow.StageNames[stage];
-        promptText.text = AmplifyShow.Prompt(stage, winner);
+        promptText.text = stage == AmplifyShow.Finale ? "" : AmplifyShow.Prompt(stage, winner);   // finale: MAIN EVENT + match clock
         sandboxTag.text = AmplifyShow.InBreak(stage) || stage == AmplifyShow.Return ? "COMMERCIAL SANDBOX" : "";
 
         bool live = stage == AmplifyShow.Live;
@@ -100,6 +100,16 @@ public class AmplifyScreenGraphics : MonoBehaviour
         float matchT = AmplifyShow.MatchSeconds(rx);
         matchClockText.gameObject.SetActive(live || stage == AmplifyShow.Finale);
         matchClockText.text = AmplifyShow.ClockUp(matchT);
+
+        // centre "MATCH IN PROGRESS" with its dot as one group
+        if (liveText.gameObject.activeSelf)
+        {
+            float tw = liveText.preferredWidth, dotW = 64f, gap = 26f;
+            float x0 = (W - (dotW + gap + tw)) * 0.5f;
+            liveDot.rectTransform.anchoredPosition = new Vector2(x0, liveDot.rectTransform.anchoredPosition.y);
+            liveText.rectTransform.anchoredPosition = new Vector2(x0 + dotW + gap, liveText.rectTransform.anchoredPosition.y);
+        }
+        captionPlate.gameObject.SetActive(promptText.text.Length > 0);      // no empty black strip under the match clock
 
         clockText.gameObject.SetActive(AmplifyShow.InBreak(stage) && !countdown);
         clockText.text = AmplifyShow.Clock(rem);
@@ -226,12 +236,13 @@ public class AmplifyScreenGraphics : MonoBehaviour
         winText.rectTransform.pivot = new Vector2(0.5f, 0.5f);
         winText.rectTransform.anchoredPosition = new Vector2(W * 0.5f, -350f);
 
-        liveDot = Img(root, "LiveDot", 330, 238, 64, 64, AmplifyShow.Red);
+        // LIVE: "MATCH IN PROGRESS" + match clock, centred (x is re-centred every frame from the text width)
+        liveDot = Img(root, "LiveDot", 330, 263, 64, 64, AmplifyShow.Red);
         liveDot.sprite = RingSprite(true);
-        liveText = Txt(root, "Live", 410, 210, 700, 120, 76, TextAnchor.MiddleLeft, Color.white);
-        matchClockText = Txt(root, "MatchClock", 0, 330, W, 210, 200, TextAnchor.MiddleCenter, Color.white);
+        liveText = Txt(root, "Live", 410, 235, 900, 120, 76, TextAnchor.MiddleLeft, Color.white);
+        matchClockText = Txt(root, "MatchClock", 0, 370, W, 230, 210, TextAnchor.MiddleCenter, Color.white);
 
-        Img(root, "CaptionPlate", 0, H - 170, W, 170, new Color(0f, 0f, 0f, 0.85f));
+        captionPlate = Img(root, "CaptionPlate", 0, H - 170, W, 170, new Color(0f, 0f, 0f, 0.85f));
         promptText = Txt(root, "Prompt", 30, H - 165, W - 60, 160, 58, TextAnchor.MiddleCenter, Color.white);
     }
 
