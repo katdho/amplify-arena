@@ -211,11 +211,11 @@ public class CrowdOscReceiver : MonoBehaviour
     }
 
     // ------------------------------------------------------------------ offline simulation
-    // Runs a full Commercial Sandbox (same timing as TouchDesigner's 'Demo Timing') so the arena,
-    // screens, HUD and cameras all work without TouchDesigner: LIVE 10 s, BREAK IN 12 s,
-    // CHALLENGE 48 s, AMBIENT 10 s, COUNTDOWN 20 s, RETURN 6 s, then repeat.
-    const float SimLive = 10f, SimIntro = 12f, SimChallenge = 48f, SimAmbient = 10f, SimCountdown = 20f,
-                SimFlood = 3f, SimFade = 3f;
+    // Runs the same automatic show as TouchDesigner (Auto Breaks + Demo Timing) so the arena, screens,
+    // HUD and cameras all work without it: match from 5:00 for 15 s, BREAK IN 12 s, CHALLENGE 48 s,
+    // AMBIENT 10 s, COUNTDOWN 20 s, RETURN 6 s, rest of the match 45 s, then a new match from 5:00.
+    const float SimLive = 15f, SimIntro = 12f, SimChallenge = 48f, SimAmbient = 10f, SimCountdown = 20f,
+                SimFlood = 3f, SimFade = 3f, SimRest = 45f, SimMatchStart = 300f;
     readonly float[] simScore = new float[4];
     readonly float[] simLive = new float[4];
     readonly float[] simLv = new float[4];
@@ -228,11 +228,25 @@ public class CrowdOscReceiver : MonoBehaviour
         float t = Time.time;
         float dt = Time.deltaTime;
 
-        float cycle = SimLive + SimIntro + SimChallenge + SimAmbient + SimCountdown + SimFlood + SimFade;
+        float cycle = SimLive + SimIntro + SimChallenge + SimAmbient + SimCountdown + SimFlood + SimFade + SimRest;
         float e = Mathf.Repeat(t, cycle) - SimLive;          // seconds since the commercial-in cue (<0 = LIVE)
         float dur = SimIntro + SimChallenge + SimAmbient + SimCountdown;
+        float retEnd = dur + SimFlood + SimFade;
         int stage; float gain, flood = 0f, unify = 0f, remaining = 0f;
-        if (e < 0f) { stage = AmplifyShow.Live; gain = 0.35f; }
+        // match clock: runs before and after the break, frozen during it
+        float matchT = SimMatchStart + (e < 0f ? e + SimLive : SimLive + Mathf.Max(0f, e - retEnd));
+        float phRem, phLen;
+        if (e < 0f) { phLen = SimLive; phRem = -e; }
+        else if (e < SimIntro) { phLen = SimIntro; phRem = SimIntro - e; }
+        else if (e < SimIntro + SimChallenge) { phLen = SimChallenge; phRem = SimIntro + SimChallenge - e; }
+        else if (e < dur - SimCountdown) { phLen = SimAmbient; phRem = dur - SimCountdown - e; }
+        else if (e < dur) { phLen = SimCountdown; phRem = dur - e; }
+        else if (e < retEnd) { phLen = SimFlood + SimFade; phRem = retEnd - e; }
+        else { phLen = SimRest; phRem = SimRest - (e - retEnd); }
+        values["/match/time"] = matchT;
+        values["/phase/remaining"] = Mathf.Max(0f, phRem);
+        values["/phase/length"] = phLen;
+        if (e < 0f || e >= retEnd) { stage = AmplifyShow.Live; gain = 0.35f; }
         else if (e < SimIntro) { stage = AmplifyShow.BreakIn; gain = Mathf.Lerp(0.35f, 0.6f, e / SimIntro); }
         else if (e < SimIntro + SimChallenge) { stage = AmplifyShow.Challenge; gain = Mathf.Lerp(0.6f, 1f, Mathf.Clamp01((e - SimIntro) / 15f)); }
         else if (e < dur - SimCountdown) { stage = AmplifyShow.Ambient; gain = 0.5f; unify = 0.35f; }

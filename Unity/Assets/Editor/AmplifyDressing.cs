@@ -147,8 +147,8 @@ public static class AmplifyDressing
         // ---------------- render texture + Arena Energy Cam ----------------
         string rtPath = GenDir + "/EnergyCamFeed.renderTexture";
         AssetDatabase.DeleteAsset(rtPath);
-        var rt = new RenderTexture(AmplifyScreensSetup.ScreenW, AmplifyScreensSetup.ScreenH, 24) { name = "EnergyCamFeed" };
-        AmplifyScreensSetup.ConfigureRT(rt, AmplifyScreensSetup.ScreenW, AmplifyScreensSetup.ScreenH);
+        var rt = new RenderTexture(AmplifyScreensSetup.FeedW, AmplifyScreensSetup.FeedH, 24) { name = "EnergyCamFeed" };
+        AmplifyScreensSetup.ConfigureRT(rt, AmplifyScreensSetup.FeedW, AmplifyScreensSetup.FeedH);
         AssetDatabase.CreateAsset(rt, rtPath);
 
         var camGO = new GameObject("Arena Energy Cam");

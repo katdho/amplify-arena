@@ -37,6 +37,9 @@ OSC CONTRACT (matches CrowdOscReceiver.cs in the Unity project, UDP 127.0.0.1:70
   /break/flood       0..1 winner-colour flood during RETURN
   /sectionA/score .. /sectionD/score   share of crowd energy 0..1 (break total in the break, last 8 s otherwise)
   /crowd/db          crowd loudness in dBFS (before automatic gain; about -15 on average for the crowd loop)
+  /match/time        match clock, seconds (runs in LIVE, paused during the break)
+  /phase/remaining   seconds left in the current phase (LIVE: until the next automatic break)
+  /phase/length      length of the current phase, seconds
   (Renaming the Unity project or its C# classes does not change these addresses.)
 """
 import os
@@ -160,7 +163,8 @@ COMP_PATH = '__COMP_PATH__'
 
 CHANNELS = ['level', 'low', 'mid', 'high', 'peak', 'mood', 'energy', 'phase', 'arc',
             'secA', 'secB', 'secC', 'secD', 'time', 'finale', 'stage',
-            'remaining', 'winner', 'flood', 'accel', 'scoreA', 'scoreB', 'scoreC', 'scoreD', 'db']
+            'remaining', 'winner', 'flood', 'accel', 'scoreA', 'scoreB', 'scoreC', 'scoreD', 'db',
+            'matchtime', 'phrem', 'phlen']
 
 OSC_MAP = {
     'level': '/crowd/level', 'low': '/crowd/low', 'mid': '/crowd/mid', 'high': '/crowd/high',
@@ -173,6 +177,7 @@ OSC_MAP = {
     'scoreA': '/sectionA/score', 'scoreB': '/sectionB/score',
     'scoreC': '/sectionC/score', 'scoreD': '/sectionD/score',
     'db': '/crowd/db',
+    'matchtime': '/match/time', 'phrem': '/phase/remaining', 'phlen': '/phase/length',
 }
 
 STAGE_IDS = {'off': 0, 'armed': 0, 'live': 0, 'intro': 1, 'challenge': 2, 'ambient': 3,
@@ -222,6 +227,7 @@ def reset():
         remaining=0.0, flood=0.0, accel=1.0,
         live_e=[0.0] * 4, brk_e=[0.0] * 4, winner=-1,
         rms_sm=0.0, db=-100.0,
+        match_t=None, live_since=0.0, breaks_done=0, prev_ph='', ph_rem=0.0, ph_len=0.0,
         boost=[0.0, 0.0, 0.0, 0.0], next_boost=0.0, boost_idx=0,
         mood=0.5, phase=0.0,
         fin=0.0, fin_prev=False,
@@ -263,6 +269,7 @@ def startbreak():
     S['last_count'] = 99
     S['brk_e'] = [0.0] * 4
     S['winner'] = -1
+    S['breaks_done'] += 1
     try:
         comp.op('audio_file').par.cuepulse.pulse()   # restart the crowd loop in sync with the break
     except Exception as e:
@@ -285,6 +292,16 @@ def endbreak():
     S['arc_t0'] = None
     S['arc_phase'] = 'live'
     S['flood'] = 0.0
+
+
+def restartmatch():
+    # new match: match clock back to Match Start Time, back to LIVE, next auto break after First Break After
+    comp = op(COMP_PATH)
+    endbreak()
+    S['match_t'] = float(comp.par.Matchstart.eval()) if comp is not None else 0.0
+    S['breaks_done'] = 0
+    S['live_since'] = now_t()
+    S['prev_ph'] = 'live'
 
 
 def boost(i):
@@ -433,7 +450,7 @@ def arc_state(comp, T):
     d = timings(comp)
     e = T - S['arc_t0']
     if e >= d['ret_end']:
-        if bool(P.Arcloop.eval()) and e >= d['ret_end'] + d['gap']:
+        if bool(P.Arcloop.eval()) and not bool(P.Autobreak.eval()) and e >= d['ret_end'] + d['gap']:
             prev_t0 = S['arc_t0']
             startbreak()                  # next commercial break (demo loop)
             S['arc_t0'] = prev_t0 + d['ret_end'] + d['gap']
@@ -474,6 +491,11 @@ def arc_state(comp, T):
             g, unify = lerp(1.0, g0, k), 1.0 - k
     if ph in ('intro', 'challenge', 'ambient', 'countdown'):
         S['remaining'] = max(0.0, d['dur'] - e)
+    bounds = {'intro': (0.0, d['intro_end']), 'challenge': (d['intro_end'], d['amb_start']),
+              'ambient': (d['amb_start'], d['cd_start']), 'countdown': (d['cd_start'], d['dur']),
+              'return': (d['dur'], d['ret_end'])}[ph]
+    S['ph_len'] = bounds[1] - bounds[0]
+    S['ph_rem'] = max(0.0, bounds[1] - e)
 
     waves = bool(P.Arcwaves.eval())
     if ph != S['arc_phase']:
@@ -582,6 +604,30 @@ def step():
     gain, unify = arc_state(comp, T)
     ph = S['arc_phase']
 
+    # ---- 4b. match clock + automatic breaks ----
+    # The match clock runs during LIVE and pauses for the break. With Auto Breaks on, the show runs itself:
+    #   match (First Break After s) > commercial break > rest of the match (Rest Of Match s) > new match ...
+    if S['match_t'] is None:
+        S['match_t'] = float(P.Matchstart.eval())
+        S['live_since'] = T
+    if ph in ('live', 'off') and S['prev_ph'] not in ('live', 'off'):
+        S['live_since'] = T                          # the break just ended: the rest of the match starts now
+    S['prev_ph'] = ph
+    fin_now = bool(P.Finale.eval())
+    if ph in ('live', 'off') and not fin_now:
+        S['match_t'] += dt
+    if ph in ('live', 'off'):
+        S['ph_len'], S['ph_rem'] = 0.0, 0.0
+        if bool(P.Autobreak.eval()) and ph == 'live' and not fin_now:
+            wait = float(P.Firstbreak.eval()) if S['breaks_done'] == 0 else float(P.Restlen.eval())
+            left = wait - (T - S['live_since'])
+            S['ph_len'], S['ph_rem'] = wait, max(0.0, left)
+            if left <= 0.0:
+                if S['breaks_done'] == 0 or not bool(P.Loopmatch.eval()):
+                    startbreak()                     # COMMERCIAL IN, on schedule
+                else:
+                    restartmatch()                   # demo loop: the next match starts from Match Start Time
+
     # ---- 5. mood: 1 = babyface (bright)  0 = heel (red/glitch) ----
     mode = str(P.Moodmode.eval())
     if mode == 'manual':
@@ -668,6 +714,7 @@ def step():
         'remaining': S['remaining'], 'winner': float(S['winner']), 'flood': S['flood'], 'accel': S['accel'],
         'scoreA': scores[0], 'scoreB': scores[1], 'scoreC': scores[2], 'scoreD': scores[3],
         'db': S['db'],
+        'matchtime': S['match_t'], 'phrem': S['ph_rem'], 'phlen': S['ph_len'],
     }
     S['out'] = out
 
@@ -701,12 +748,13 @@ def step():
                 'level    : %.2f   low %.2f  mid %.2f  high %.2f   loudness %.1f dBFS\n'
                 'energy   : %.2f   baseline %.2f   (peak fires at %.2f)\n'
                 'peak     : %.2f   mood %.2f\n'
-                'sandbox  : %-9s  T-%d:%02d   gain %.2f   flood %.2f   finale %.2f\n'
+                'sandbox  : %-9s  T-%d:%02d   phase left %4.1f s   match %d:%02d   gain %.2f   flood %.2f   finale %.2f\n'
                 'scores   : A %2d%%  B %2d%%  C %2d%%  D %2d%%   winner %s\n'
                 'sections : [%s]  A %.2f  B %.2f  C %.2f  D %.2f\n'
                 'osc      : %s -> %s:%s'
             ) % (src, S['info'], out['level'], low, mid, high, S['db'], energy, S['baseline'], thr,
                  out['peak'], out['mood'], STAGE_NAMES[int(stage)], rem // 60, rem % 60,
+                 S['ph_rem'], int(S['match_t']) // 60, int(S['match_t']) % 60,
                  gain, S['flood'], fin,
                  round(scores[0] * 100), round(scores[1] * 100), round(scores[2] * 100), round(scores[3] * 100),
                  'ABCD'[S['winner']] if S['winner'] >= 0 else '-',
@@ -745,6 +793,8 @@ def onPulse(par):
         eng.startbreak()
     elif n == 'Tocountdown':
         eng.tocountdown()
+    elif n == 'Restartmatch':
+        eng.restartmatch()
     elif n == 'Endbreak':
         eng.endbreak()
     elif n == 'Demotiming':
@@ -759,6 +809,7 @@ def onPulse(par):
 KEYS_SRC = r'''
 # Keyboard shortcuts (TouchDesigner window must have focus)
 #   SPACE fire shockwave   B start break (commercial in)   C jump to countdown   X end break (override)
+#   R restart the match (clock back to Match Start Time, auto schedule starts over)
 #   F toggle finale        1-4 boost section A-D
 #   H heel (mood 0)        G babyface (mood 1)                 M back to mood-from-audio
 #   N mood follows the break arc (Start Break also sets this)
@@ -776,6 +827,8 @@ def onKey(dat, key, character, *args, **kwargs):
         eng.startbreak()
     elif k == 'c':
         eng.tocountdown()
+    elif k == 'r':
+        eng.restartmatch()
     elif k == 'x':
         eng.endbreak()
     elif k == 'f':
@@ -810,12 +863,15 @@ README_SRC = r'''AMPLIFY - quick start
      BREAK IN  > CHALLENGE (sections compete) > AMBIENT (reset) > COUNTDOWN (T-0:20, 3-2-1 waves)
      > RETURN (winning section's colour floods, then fades back to LIVE)
    Break page: 'Demo Timing (1:30)' or 'Slide Timing (3:00)'. C = jump to countdown, X = end break now.
+   AUTO BREAKS (on by default) run the show by themselves:
+     match from 5:00 for 15 s > commercial break > 45 s rest of the match > new match from 5:00 > ...
+   (First Break After / Rest Of Match / Match Start Time / Restart Match After Rest). R = restart the match.
    Toggle 'Finale' (or press F) for the main-event closing state.
 7. Section competition: 'Auto Compete in Break' rotates a boost through A..D. Boost A..D (keys 1-4)
    does it by hand - hold a section up to rig the winner for a demo. Real per-section audio:
    Section Source = Files.
 8. Debug: enable 'Mirror OSC to Port+1' and run  python osc_monitor.py  (listens on 7001).
-Keys: SPACE wave  B break  C countdown  X end break  F finale  1-4 boost  H heel  G babyface
+Keys: SPACE wave  B break  C countdown  X end break  R restart match  F finale  1-4 boost  H heel  G babyface
       M mood-from-audio  N mood-follows-break  T file/mic
 Views: out_main / out_ramp / out_ribbon are the finished textures.
 '''
@@ -1099,7 +1155,13 @@ def build():
     pfloat(pb, 'Fadelen', 'Fade to Match (s)', 3.0, 0.5, 10.0)
     pfloat(pb, 'Idlegain', 'LIVE Gain (match mode)', 0.35, 0.0, 1.0)
     ptoggle(pb, 'Arcwaves', 'Auto Shockwaves', True)
-    ptoggle(pb, 'Arcloop', 'Loop Breaks (demo)', False)
+    ptoggle(pb, 'Autobreak', 'Auto Breaks (runs the show)', True)
+    pfloat(pb, 'Firstbreak', 'First Break After (s of match)', 15.0, 3.0, 600.0)
+    pfloat(pb, 'Restlen', 'Rest Of Match After Break (s)', 45.0, 3.0, 600.0)
+    ptoggle(pb, 'Loopmatch', 'Restart Match After Rest (demo loop)', True)
+    pfloat(pb, 'Matchstart', 'Match Start Time (s)', 300.0, 0.0, 3600.0)
+    pb.appendPulse('Restartmatch', label='Restart Match')
+    ptoggle(pb, 'Arcloop', 'Loop Breaks (manual mode only)', False)
     pfloat(pb, 'Loopgap', 'LIVE Between Loops (s)', 10.0, 0.0, 60.0)
     ptoggle(pb, 'Finale', 'Finale (unify arena)', False)
 

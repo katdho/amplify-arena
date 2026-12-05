@@ -37,8 +37,11 @@ public static class AmplifyScreensSetup
     // ring figures: stylised, bigger than life so they read on the wide shots
     const float FigScale = 1.5f;
 
-    // screen textures: 1080p, mipmapped + anisotropic so panels stay sharp when seen small or at an angle
-    public const int ScreenW = 1920, ScreenH = 1080;
+    // screen textures, mipmapped + anisotropic so panels stay sharp when seen small or at an angle.
+    // The two graphics panels (left / right) are cheap UI, so they render at 1440p; the two camera feeds
+    // re-render the arena, so they stay at 1080p (raise FeedW/FeedH if your GPU has headroom).
+    public const int ScreenW = 2560, ScreenH = 1440;
+    public const int FeedW = 1920, FeedH = 1080;
 
     static readonly string[] OldJumbotron =
         { "Jumbotron_Frame", "Jumbotron_Underside", "Screen_NegZ", "Screen_PosZ", "Screen_PosX", "Screen_NegX", "Hanger" };
@@ -95,7 +98,7 @@ public static class AmplifyScreensSetup
         // ---- render textures
         var infoRT = MakeRT("Screen_Info", ScreenW, ScreenH, 24);
         var energyRT = MakeRT("Screen_Energy", ScreenW, ScreenH, 24);
-        var overviewRT = MakeRT("OverviewFeed", ScreenW, ScreenH, 24);
+        var overviewRT = MakeRT("OverviewFeed", FeedW, FeedH, 24);
 
         // ---- Arena Overview Cam (centre panel): bird's-eye orbit of the whole bowl.
         // Kept below the board's sight line even at the board's corners (height/radius < 0.83),
@@ -121,7 +124,7 @@ public static class AmplifyScreensSetup
             if (c.name == "Arena Energy Cam") { energyCam = c; break; }
         if (energyCam == null)
         {
-            var feed = MakeRT("EnergyCamFeed", ScreenW, ScreenH, 24);
+            var feed = MakeRT("EnergyCamFeed", FeedW, FeedH, 24);
             var ecGO = new GameObject("Arena Energy Cam");
             ecGO.transform.SetParent(screens, false);
             energyCam = ecGO.AddComponent<Camera>();
@@ -131,7 +134,7 @@ public static class AmplifyScreensSetup
             energyCam.GetUniversalAdditionalCameraData().renderPostProcessing = true;
         }
         energyCam.fieldOfView = 42f;
-        if (energyCam.targetTexture != null) ConfigureRT(energyCam.targetTexture, ScreenW, ScreenH);
+        if (energyCam.targetTexture != null) ConfigureRT(energyCam.targetTexture, FeedW, FeedH);
         energyCam.GetUniversalAdditionalCameraData().antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
         var oldOrbit = energyCam.GetComponent<OrbitCamera>();
         if (oldOrbit != null) oldOrbit.enabled = false;
@@ -206,6 +209,8 @@ public static class AmplifyScreensSetup
         rig.presets = AmplifyCameraRig.DefaultPresets();
         rig.arenaSeat = AmplifyCameraRig.DefaultArenaSeat();
         EditorUtility.SetDirty(rig);
+        // edge smoothing on the main picture helps small text on the board stay readable
+        main.GetUniversalAdditionalCameraData().antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
     }
 
     // ------------------------------------------------------------------ ring figures
@@ -281,7 +286,7 @@ public static class AmplifyScreensSetup
         rt.useMipMap = true;
         rt.autoGenerateMips = true;
         rt.filterMode = FilterMode.Trilinear;
-        rt.anisoLevel = 8;
+        rt.anisoLevel = 16;
         rt.wrapMode = TextureWrapMode.Clamp;
         EditorUtility.SetDirty(rt);
     }
@@ -291,7 +296,8 @@ public static class AmplifyScreensSetup
         Shader unlit = Shader.Find("Universal Render Pipeline/Unlit");
         var m = LoadOrCreate(name, unlit != null ? unlit : Shader.Find("Universal Render Pipeline/Lit"));
         m.SetTexture("_BaseMap", tex);
-        m.SetColor("_BaseColor", new Color(1.15f, 1.15f, 1.15f, 1f));
+        // just below the bloom threshold (0.9): screens stay bright but white text no longer blooms into a smear
+        m.SetColor("_BaseColor", new Color(0.88f, 0.88f, 0.88f, 1f));
         EditorUtility.SetDirty(m);
         return m;
     }

@@ -14,7 +14,8 @@ EXPECTED = ['/crowd/level', '/crowd/low', '/crowd/mid', '/crowd/high', '/crowd/p
             '/sectionA/level', '/sectionB/level', '/sectionC/level', '/sectionD/level',
             '/crowd/finale', '/crowd/arc', '/crowd/energy', '/crowd/stage',
             '/break/remaining', '/break/winner', '/break/flood',
-            '/sectionA/score', '/sectionB/score', '/sectionC/score', '/sectionD/score', '/crowd/db']
+            '/sectionA/score', '/sectionB/score', '/sectionC/score', '/sectionD/score', '/crowd/db',
+            '/match/time', '/phase/remaining', '/phase/length']
 STAGE_NAMES = ['LIVE', 'BREAK IN', 'CHALLENGE', 'AMBIENT', 'COUNTDOWN', 'RETURN', 'FINALE']
 def read_str(data, i):
     end = data.index(b'\0', i)
@@ -71,6 +72,9 @@ def main():
                 elif a == '/crowd/stage':
                     k = max(0, min(6, int(round(v))))
                     lines.append('%-17s %5d %s  %s' % (a, k, bar(k / 6.0), STAGE_NAMES[k]))
+                elif a in ('/match/time', '/phase/remaining', '/phase/length'):
+                    r = int(max(0.0, v))
+                    lines.append('%-17s %5.1f %s  %d:%02d' % (a, v, bar(min(1.0, v / 600.0)), r // 60, r % 60))
                 elif a == '/crowd/db':
                     lines.append('%-17s %5.1f %s  dBFS' % (a, v, bar((v + 60.0) / 60.0)))
                 elif a == '/break/remaining':

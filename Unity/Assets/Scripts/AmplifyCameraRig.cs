@@ -43,7 +43,7 @@ public class AmplifyCameraRig : MonoBehaviour
         new Preset { name = "Ringside",   key = 'X', position = new Vector3(-4f, 5f, -14f),  lookAt = new Vector3(0f, 1.2f, 0f) },
         new Preset { name = "Upper bowl", key = 'C', position = new Vector3(0f, 8f, -40f),   lookAt = new Vector3(0f, 3f, 5f) },
         new Preset { name = "Broadcast",  key = 'V', position = new Vector3(31f, 7.5f, -21f), lookAt = new Vector3(0f, 8f, 0f) },
-        new Preset { name = "Board",      key = 'N', position = new Vector3(0f, 10f, -28f),  lookAt = new Vector3(0f, 14f, -10.8f) },
+        new Preset { name = "Board",      key = 'N', position = new Vector3(0f, 13.5f, -22.5f), lookAt = new Vector3(0f, 15.2f, -10.8f) },   // board fills ~90% of the width
     };
 
     public static Preset DefaultArenaSeat() =>

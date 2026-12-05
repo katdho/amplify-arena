@@ -97,7 +97,7 @@ public class AmplifyHud : MonoBehaviour
             phaseAlpha = 0f;
         }
         float rem = AmplifyShow.Remaining(rx);
-        clockText.text = AmplifyShow.InBreak(stage) ? AmplifyShow.Clock(rem) : "";
+        clockText.text = AmplifyShow.InBreak(stage) ? AmplifyShow.Clock(AmplifyShow.PhaseRemaining(rx)) : "";   // time left in this phase
         countGO.SetActive(stage == AmplifyShow.Countdown);
         if (stage == AmplifyShow.Countdown)
         {

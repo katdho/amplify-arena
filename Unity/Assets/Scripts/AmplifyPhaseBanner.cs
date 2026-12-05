@@ -5,7 +5,7 @@ using UnityEngine.UI;
 /// Top-left corner label for the demo video: says plainly which PHASE the show is in, in BOTH views.
 /// (Match status and match time are on the board's left screen, so the banner does not repeat them.)
 ///   LIVE
-///   COMMERCIAL IN  (flash) → COMMERCIAL BREAK   + phase and T-clock, plus a 5-step strip
+///   COMMERCIAL IN  (flash) → COMMERCIAL BREAK   + phase + time left in it, a one-line description, and a 5-step strip
 ///        IN · CHALLENGE · AMBIENT · COUNTDOWN · OUT  with the current step lit
 ///   COMMERCIAL OUT (flash) → BACK TO LIVE   + the winning section
 ///   FINALE
@@ -25,8 +25,8 @@ public class AmplifyPhaseBanner : MonoBehaviour
     static readonly string[] Steps = { "IN", "CHALLENGE", "AMBIENT", "COUNTDOWN", "OUT" };
 
     GameObject root;
-    Image headBg, dot, subBg;
-    Text headText, subText;
+    Image headBg, dot, subBg, descBg;
+    Text headText, subText, descText;
     readonly Image[] stepBars = new Image[5];
     readonly Text[] stepLabels = new Text[5];
     GameObject stepRow;
@@ -52,7 +52,6 @@ public class AmplifyPhaseBanner : MonoBehaviour
 
         int stage = AmplifyShow.Stage(rx);
         int winner = AmplifyShow.Winner(rx);
-        float rem = AmplifyShow.Remaining(rx);
         float t = Time.time;
 
         if (stage != lastStage)
@@ -100,10 +99,13 @@ public class AmplifyPhaseBanner : MonoBehaviour
             case AmplifyShow.Live:
             case AmplifyShow.Finale: sub = ""; break;              // phase only: match info is on the left screen
             case AmplifyShow.Return: sub = winner >= 0 ? "SECTION " + AmplifyShow.Letters[winner] + " WINS THE ARENA" : "MATCH RESUMES"; break;
-            default: sub = AmplifyShow.StageNames[stage] + "   ·   T-" + AmplifyShow.Clock(rem); break;
+            default: sub = AmplifyShow.StageNames[stage] + "   " + AmplifyShow.Clock(AmplifyShow.PhaseRemaining(rx)); break;
         }
         subText.text = sub;
         subBg.gameObject.SetActive(sub.Length > 0);
+        string desc = sub.Length > 0 ? AmplifyShow.Describe(stage) : "";
+        descText.text = desc;
+        descBg.gameObject.SetActive(desc.Length > 0);
         float headW = flashing || sub.Length > 0 ? W : Mathf.Min(W, headText.preferredWidth + (showDot ? 90f : 50f));
         headRT.sizeDelta = new Vector2(headW, headRT.sizeDelta.y);   // LIVE / FINALE: a compact tag
 
@@ -140,7 +142,7 @@ public class AmplifyPhaseBanner : MonoBehaviour
         scaler.matchWidthOrHeight = 0.5f;
         var rootRT = root.GetComponent<RectTransform>();
 
-        var box = Rect("Banner", rootRT, margin.x, margin.y, W, 180f);
+        var box = Rect("Banner", rootRT, margin.x, margin.y, W, 220f);
 
         headBg = Img("Head", box, 0f, 0f, W, 72f, AmplifyShow.Red);
         headRT = headBg.rectTransform;
@@ -151,10 +153,13 @@ public class AmplifyPhaseBanner : MonoBehaviour
 
         subBg = Img("Sub", box, 0f, 72f, W, 50f, new Color(0f, 0f, 0f, 0.8f));
         subText = Txt("Text", subBg.rectTransform, 22f, 0f, W - 30f, 50f, 34);
+        descBg = Img("Desc", box, 0f, 122f, W, 40f, new Color(0f, 0f, 0f, 0.65f));
+        descText = Txt("Text", descBg.rectTransform, 22f, 0f, W - 30f, 40f, 24);
+        descText.fontStyle = FontStyle.Normal;
 
         stepRow = new GameObject("Steps", typeof(RectTransform));
         var stepsRT = stepRow.GetComponent<RectTransform>();
-        Place(stepsRT, box, 0f, 128f, W, 50f);
+        Place(stepsRT, box, 0f, 166f, W, 50f);
         var stepsBg = stepRow.AddComponent<Image>();
         stepsBg.color = new Color(0f, 0f, 0f, 0.6f);
         stepsBg.raycastTarget = false;

@@ -50,26 +50,70 @@ public static class AmplifyShow
 
     public static bool InBreak(int stage) => stage >= BreakIn && stage <= Countdown;
 
-    // ------------------------------------------------------------------ match clock
-    // Counts UP while the match is live (LIVE, FINALE) and pauses for the commercial break, like the
-    // in-ring action does. Shared, so the jumbotron and the phase banner always show the same time.
+    // ------------------------------------------------------------------ match clock + phase timer
+    // Match clock: counts UP while the match is live and PAUSES for the commercial break (the in-ring action
+    // stops). TouchDesigner owns it (/match/time) so it always agrees with the automatic break schedule; the
+    // local count below is only a fallback for an older TouchDesigner network.
+    // Phase timer: seconds left in the current phase (/phase/remaining), e.g. CHALLENGE 0:48 -> 0:00, then
+    // AMBIENT starts. In LIVE it is the time until the next automatic break. Fallback: counted locally from
+    // the stage change with the demo-timing lengths.
     static float matchSeconds;
-    static int matchFrame = -1;
+    static int matchFrame = -1, phaseStage = -1;
+    static float phaseStart;
+
+    /// <summary>Demo-timing phase lengths (LIVE has none), used only when TouchDesigner does not send them.</summary>
+    public static readonly float[] DefaultPhaseLength = { 0f, 12f, 48f, 10f, 20f, 6f, 0f };
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    static void ResetStatics() { matchSeconds = 0f; matchFrame = -1; }
+    static void ResetStatics() { matchSeconds = 0f; matchFrame = -1; phaseStage = -1; phaseStart = 0f; }
 
     public static void SetMatchSeconds(float s) { matchSeconds = Mathf.Max(0f, s); }
 
+    static void Tick(CrowdOscReceiver rx)
+    {
+        if (Time.frameCount == matchFrame) return;
+        matchFrame = Time.frameCount;
+        int st = Stage(rx);
+        if (st != phaseStage) { phaseStage = st; phaseStart = Time.time; }
+        if (st == Live || st == Finale) matchSeconds += Time.deltaTime;
+    }
+
     public static float MatchSeconds(CrowdOscReceiver rx)
     {
-        if (Time.frameCount != matchFrame)
-        {
-            matchFrame = Time.frameCount;
-            int st = Stage(rx);
-            if (st == Live || st == Finale) matchSeconds += Time.deltaTime;
-        }
+        Tick(rx);
+        if (rx != null && rx.Has("/match/time")) return Mathf.Max(0f, rx.Get("/match/time"));
         return matchSeconds;
+    }
+
+    /// <summary>Seconds left in the current phase (LIVE: until the next automatic break, 0 if none).</summary>
+    public static float PhaseRemaining(CrowdOscReceiver rx)
+    {
+        Tick(rx);
+        if (rx != null && rx.Has("/phase/remaining")) return Mathf.Max(0f, rx.Get("/phase/remaining"));
+        int st = Stage(rx);
+        return Mathf.Max(0f, DefaultPhaseLength[st] - (Time.time - phaseStart));
+    }
+
+    public static float PhaseLength(CrowdOscReceiver rx)
+    {
+        if (rx != null && rx.Has("/phase/length")) return Mathf.Max(0f, rx.Get("/phase/length"));
+        return DefaultPhaseLength[Stage(rx)];
+    }
+
+    /// <summary>One-line description of each phase, shown on the board and in the banner.</summary>
+    public static string Describe(int stage)
+    {
+        switch (stage)
+        {
+            case Live: return "Match in progress - the arena stays calm and steady";
+            case BreakIn: return "Commercial in - the host sets up section vs section";
+            case Challenge: return "Sections compete - the loudest section takes the arena";
+            case Ambient: return "Visual reset - the energy settles before the final push";
+            case Countdown: return "Final push - everything the crowd has left";
+            case Return: return "Winner's colour floods the arena - the match resumes";
+            case Finale: return "Main event close - one shared arena";
+            default: return "";
+        }
     }
 
     /// <summary>"12:04" style elapsed clock (rounds down).</summary>
