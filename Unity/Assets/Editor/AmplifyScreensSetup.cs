@@ -194,8 +194,11 @@ public static class AmplifyScreensSetup
         // ring light: Ring Spot + apron / skirt LEDs follow crowd energy and the break phase
         var ctrl = root.Find("Amplify_Controller");
         if (ctrl != null && ctrl.GetComponent<RingPulse>() == null) ctrl.gameObject.AddComponent<RingPulse>();
-        // top-left phase banner (COMMERCIAL IN / BREAK / OUT, match time) for both views
+        // phase banner (COMMERCIAL IN / BREAK / OUT) for both views
         if (ctrl != null && ctrl.GetComponent<AmplifyPhaseBanner>() == null) ctrl.gameObject.AddComponent<AmplifyPhaseBanner>();
+        // broadcast HUD (scores, picture-in-picture, keys H / P). Rebuilding the arena recreates the controller,
+        // which used to drop the HUD, so make sure it is there.
+        if (ctrl != null && ctrl.GetComponent<AmplifyHud>() == null) ctrl.gameObject.AddComponent<AmplifyHud>();
     }
 
     // The rig's presets are saved in the scene, so new defaults in code would not reach it: set them here.
@@ -204,8 +207,9 @@ public static class AmplifyScreensSetup
     static void UpdateCameraRig()
     {
         var main = Camera.main;
-        var rig = main != null ? main.GetComponent<AmplifyCameraRig>() : null;
-        if (rig == null) return;
+        if (main == null) return;
+        var rig = main.GetComponent<AmplifyCameraRig>();
+        if (rig == null) rig = main.gameObject.AddComponent<AmplifyCameraRig>();    // camera keys Q Z X C V N K J
         rig.presets = AmplifyCameraRig.DefaultPresets();
         rig.arenaSeat = AmplifyCameraRig.DefaultArenaSeat();
         EditorUtility.SetDirty(rig);

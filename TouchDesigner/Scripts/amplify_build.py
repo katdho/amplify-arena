@@ -673,6 +673,13 @@ def step():
         S['boost_idx'] += 1
         S['next_boost'] = T + AUTO_BOOST_EVERY
 
+    # ---- 5c. rigged winner (for filming): keeps the chosen section boosted through the scoring phases,
+    # so every take ends with the same winner colour. No key tapping needed.
+    rig = str(P.Rigwinner.eval())
+    if rig in ('A', 'B', 'C', 'D') and ph in SCORING:
+        ri = 'ABCD'.index(rig)
+        S['boost'][ri] = max(S['boost'][ri], 0.5)
+
     # ---- 6. finale: everything converges to one shared, bright state ----
     fin_on = bool(P.Finale.eval())
     if fin_on and not S['fin_prev']:
@@ -824,7 +831,8 @@ KEYS_SRC = r'''
 # Keyboard shortcuts (TouchDesigner window must have focus)
 #   SPACE fire shockwave   B start break (commercial in)   C jump to countdown   X end break (override)
 #   R restart the match (clock back to Match Start Time, auto schedule starts over)
-#   F toggle finale        1-4 boost section A-D
+#   F toggle finale        (section boosts: Sections page buttons, or Rig Winner for filming)
+#   Unity uses different keys (1-5, Q, J, K, O, P, L), so a key pressed in the wrong window does nothing.
 #   H heel (mood 0)        G babyface (mood 1)                 M back to mood-from-audio
 #   N mood follows the break arc (Start Break also sets this)
 #   T toggle file / live mic (speakers muted while mic is live)
@@ -847,8 +855,6 @@ def onKey(dat, key, character, *args, **kwargs):
         eng.endbreak()
     elif k == 'f':
         comp.par.Finale = not bool(comp.par.Finale.eval())
-    elif k in ('1', '2', '3', '4'):
-        eng.boost(int(k) - 1)
     elif k == 'h':
         comp.par.Moodmode = 'manual'
         comp.par.Mood = 0.0
@@ -881,11 +887,11 @@ README_SRC = r'''AMPLIFY - quick start
      match from 5:00 for 15 s > commercial break > 45 s rest of the match > new match from 5:00 > ...
    (First Break After / Rest Of Match / Match Start Time / Restart Match After Rest). R = restart the match.
    Toggle 'Finale' (or press F) for the main-event closing state.
-7. Section competition: 'Auto Compete in Break' rotates a boost through A..D. Boost A..D (keys 1-4)
-   does it by hand - hold a section up to rig the winner for a demo. Real per-section audio:
-   Section Source = Files.
+7. Section competition: 'Auto Compete in Break' rotates a boost through A..D. For filming, set
+   Sections page > 'Rig Winner' to a section and it wins every break. 'Boost A..D' buttons give a
+   one-off boost. Real per-section audio: Section Source = Files.
 8. Debug: enable 'Mirror OSC to Port+1' and run  python osc_monitor.py  (listens on 7001).
-Keys: SPACE wave  B break  C countdown  X end break  R restart match  F finale  1-4 boost  H heel  G babyface
+Keys: SPACE wave  B break  C countdown  X end break  R restart match  F finale  H heel  G babyface
       M mood-from-audio  N mood-follows-break  T file/mic
 Views: out_main / out_ramp / out_ribbon are the finished textures.
 '''
@@ -1184,6 +1190,7 @@ def build():
           ['Derived from crowd mix', 'One file per section'], 'files' if all(SECTION_FILES) else 'derived')
     pfloat(ps, 'Sectionspread', 'Competition Spread (derived)', 0.5, 0.0, 1.0)
     ptoggle(ps, 'Autocompete', 'Auto Compete in Break', True)
+    pmenu(ps, 'Rigwinner', 'Rig Winner (filming)', ['none', 'A', 'B', 'C', 'D'], ['None (fair)', 'Section A', 'Section B', 'Section C', 'Section D'], 'none')
     for i, L in enumerate('abcd'):
         fp = ps.appendFile('Secfile' + L, label='Section %s File' % L.upper())[0]
         fp.val = SECTION_FILES[i]

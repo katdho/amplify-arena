@@ -10,7 +10,7 @@ using UnityEngine.UI;
 ///   - scoreboard    sections A-D share of crowd energy (/sectionX/score), leader / winner marked
 ///   - countdown     big T-0:20 number, top centre;  winner banner during RETURN
 ///   - SHOCKWAVE callout, Arena Energy Cam picture-in-picture (alternate view), NO OSC warning.
-/// Keys (Game view must have focus):  H = hide / show the HUD,  P = Energy Cam picture-in-picture.
+/// Keys (Game view must have focus):  O = hide / show the HUD (overlay),  P = Energy Cam picture-in-picture.
 /// AmplifyCameraRig hides the HUD in Arena view (Q).
 /// Uses legacy UI Text, so no TextMeshPro import is needed.
 ///
@@ -25,11 +25,23 @@ public class AmplifyHud : MonoBehaviour
     public RenderTexture energyCamFeed;
 
     [Header("Keys")]
-    public char toggleHudKey = 'H';
+    public char toggleHudKey = 'O';
     public char togglePipKey = 'P';
 
     [Header("Look")]
     public bool showShockwaveCallout = true;
+
+    [Header("What the overlay shows (the board already shows scores, timers, countdown and winner)")]
+    [Tooltip("Section scoreboard + phase label, bottom right.")]
+    public bool showScoreboard = false;
+    [Tooltip("Arena Energy Cam picture-in-picture, top right.")]
+    public bool showEnergyCamPip = false;
+    [Tooltip("SHOCKWAVE text when a wave fires (the ring of light already shows it).")]
+    public bool showShockwaveText = false;
+    [Tooltip("Big floating countdown number.")]
+    public bool showCountdownNumber = false;
+    [Tooltip("SECTION X WINS banner.")]
+    public bool showWinnerBanner = false;
     public bool startWithPip = false;
     [Tooltip("Bar length = share x this. 2 means a 50% share fills the bar.")]
     public float barScale = 2f;
@@ -64,6 +76,7 @@ public class AmplifyHud : MonoBehaviour
     int lastStage = -1;
     float phaseAlpha = 1f;
     CanvasGroup pipGroup;
+    GameObject panelGO;
     RectTransform pipRT;
     bool pipWanted;
     float pipAlpha;
@@ -82,8 +95,10 @@ public class AmplifyHud : MonoBehaviour
     {
         if (rx == null || root == null) return;
 
+        if (char.ToUpperInvariant(toggleHudKey) == 'H') toggleHudKey = 'O';   // old scenes: H clashed with TouchDesigner
         if (AmplifyKeys.Down(toggleHudKey)) SetHudVisible(!hudVisible);
         if (AmplifyKeys.Down(togglePipKey) && pipGO != null) { pipManual = true; pipWanted = !pipWanted; }
+        if (panelGO != null && panelGO.activeSelf != showScoreboard) panelGO.SetActive(showScoreboard);
 
         float dt = Time.unscaledDeltaTime;
 
@@ -95,14 +110,14 @@ public class AmplifyHud : MonoBehaviour
         if (stage != lastStage)
         {
             if (autoPipInBreak && !pipManual && pipGO != null)
-                pipWanted = AmplifyShow.InBreak(stage) || stage == AmplifyShow.Return;
+                pipWanted = showEnergyCamPip && (AmplifyShow.InBreak(stage) || stage == AmplifyShow.Return);
             lastStage = stage;
             phaseText.text = AmplifyShow.StageNames[stage];
             phaseAlpha = 0f;
         }
         float rem = AmplifyShow.Remaining(rx);
         clockText.text = AmplifyShow.InBreak(stage) ? AmplifyShow.Clock(AmplifyShow.PhaseRemaining(rx)) : "";   // time left in this phase
-        countGO.SetActive(stage == AmplifyShow.Countdown);
+        countGO.SetActive(showCountdownNumber && stage == AmplifyShow.Countdown);
         if (stage == AmplifyShow.Countdown)
         {
             int n = Mathf.CeilToInt(rem);
@@ -111,7 +126,7 @@ public class AmplifyHud : MonoBehaviour
             float pop = 1f + 0.3f * Mathf.Pow(rem - Mathf.Floor(rem), 3f);
             countText.rectTransform.localScale = new Vector3(pop, pop, 1f);
         }
-        winGO.SetActive(stage == AmplifyShow.Return && winner >= 0);
+        winGO.SetActive(showWinnerBanner && stage == AmplifyShow.Return && winner >= 0);
         if (winner >= 0)
         {
             winText.text = "SECTION " + Letters[winner] + " WINS THE ARENA";
@@ -172,7 +187,7 @@ public class AmplifyHud : MonoBehaviour
 
         // ---- shockwave callout (rising edge of peak through 0.8)
         float peak = rx.Get("/crowd/peak", 0f);
-        if (showShockwaveCallout && peak >= 0.8f && lastPeak < 0.8f) calloutT = 1f;
+        if (showShockwaveCallout && showShockwaveText && peak >= 0.8f && lastPeak < 0.8f) calloutT = 1f;
         lastPeak = peak;
         calloutT = Mathf.Max(0f, calloutT - dt);
         calloutGO.SetActive(calloutT > 0f);
@@ -205,6 +220,8 @@ public class AmplifyHud : MonoBehaviour
         // lower-third plate, bottom left
         // bottom-RIGHT at 75% size, so it stays clear of the phase banner at the bottom centre
         var panel = NewRect("Panel", root.transform, new Vector2(1f, 0f), new Vector2(-30f, 30f), new Vector2(PanelW, PanelH));
+        panelGO = panel.gameObject;
+        panelGO.SetActive(showScoreboard);
         panel.localScale = new Vector3(0.75f, 0.75f, 1f);
         var plate = panel.gameObject.AddComponent<Image>();
         plate.color = new Color(0f, 0f, 0f, 0.55f);
@@ -304,10 +321,10 @@ public class AmplifyHud : MonoBehaviour
             tt.text = "ARENA ENERGY CAM";
             pipGroup = pipGO.AddComponent<CanvasGroup>();
             pipRT = pip;
-            pipWanted = startWithPip;
-            pipAlpha = startWithPip ? 1f : 0f;
+            pipWanted = startWithPip && showEnergyCamPip;
+            pipAlpha = pipWanted ? 1f : 0f;
             pipGroup.alpha = pipAlpha;
-            pipGO.SetActive(startWithPip);
+            pipGO.SetActive(pipWanted);
         }
     }
 

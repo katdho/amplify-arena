@@ -60,6 +60,8 @@ public class RingPulse : MonoBehaviour
     public bool pulsing;
 
     [Header("Output")]
+    [Tooltip("Overall brightness of the Ring Spot and the ring LEDs (1 = original). 0.75 = a bit dimmer.")]
+    [Range(0f, 2f)] public float brightness = 0.75f;
     [Tooltip("Spot intensity at full drive, as a multiple of the light's intensity at Start.")]
     public float spotGain = 1.6f;
     [Tooltip("LED emission at full drive.")]
@@ -199,11 +201,11 @@ public class RingPulse : MonoBehaviour
         // ---- apply
         if (ringSpot != null)
         {
-            ringSpot.intensity = spotBase * spotGain * outLevel;
+            ringSpot.intensity = spotBase * spotGain * outLevel * brightness;
             ringSpot.color = Color.Lerp(Color.white, colour, 0.6f);
             ringSpot.spotAngle = angleBase * (1f + coneKick * depth * hit);
         }
-        Color em = colour * (ledGlow * outLevel);
+        Color em = colour * (ledGlow * outLevel * brightness);
         foreach (var r in ringLeds)
         {
             if (r == null) continue;

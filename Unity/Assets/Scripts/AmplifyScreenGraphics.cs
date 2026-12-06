@@ -32,6 +32,12 @@ public class AmplifyScreenGraphics : MonoBehaviour
     [Tooltip("Where the match clock starts, seconds. It counts up during the match and pauses for the break.")]
     public float matchClockStartsAt = 0f;
 
+    [Header("Centre panel")]
+    [Tooltip("Brightness of the overview camera feed on the centre panels (the arena is dark, so it is lifted). " +
+             "Values above ~1 make bright parts glow slightly.")]
+    [Range(0.5f, 3f)] public float overviewBrightness = 1.8f;
+    public string overviewPanelPrefix = "Panel_Overview_";
+
     [Header("Meters")]
     public float barSmoothing = 0.25f;
     [Tooltip("A section only counts as leading above this share (0.25 = perfectly even).")]
@@ -46,6 +52,7 @@ public class AmplifyScreenGraphics : MonoBehaviour
     int lastStage = -1;
     float sinceChange = 99f;
     const float FadeOut = 0.35f, FadeIn = 0.5f;
+    const float CountPop = 1.1f;
     // right panel
     Text camLabelText;
     readonly Image[] fills = new Image[4];
@@ -65,12 +72,31 @@ public class AmplifyScreenGraphics : MonoBehaviour
         foreach (var cam in FindObjectsByType<Camera>())
             cam.cullingMask &= ~(1 << uiLayer);
 
+        BrightenOverview();
         if (infoTexture != null) BuildInfo(MakeRig("Rig_Info", infoTexture, rigOrigin));
         if (energyTexture != null) BuildEnergy(MakeRig("Rig_Energy", energyTexture, rigOrigin + new Vector3(100f, 0f, 0f)));
     }
 
+    float appliedOverview = -1f;
+
+    // Lifts the centre panels without touching the shared material (works on an already-built scene).
+    void BrightenOverview()
+    {
+        appliedOverview = overviewBrightness;
+        var mpb = new MaterialPropertyBlock();
+        int id = Shader.PropertyToID("_BaseColor");
+        foreach (var r in FindObjectsByType<Renderer>())
+        {
+            if (!r.name.StartsWith(overviewPanelPrefix)) continue;
+            r.GetPropertyBlock(mpb);
+            mpb.SetColor(id, new Color(overviewBrightness, overviewBrightness, overviewBrightness, 1f));
+            r.SetPropertyBlock(mpb);
+        }
+    }
+
     void Update()
     {
+        if (!Mathf.Approximately(appliedOverview, overviewBrightness)) BrightenOverview();   // live tweak in the Inspector
         if (rx == null) return;
         int stage = AmplifyShow.Stage(rx);
         int winner = AmplifyShow.Winner(rx);
@@ -145,7 +171,7 @@ public class AmplifyScreenGraphics : MonoBehaviour
             int n = Mathf.CeilToInt(cd);
             float frac = cd - Mathf.Floor(cd);                   // 1 -> 0 within each second
             SetText(bigCountText, n.ToString());
-            float pop = 1f + 0.18f * Mathf.Pow(frac, 3f);         // each number punches in
+            float pop = 1f + (CountPop - 1f) * Mathf.Pow(frac, 3f);   // each number punches in (stays inside the ring)
             bigCountText.rectTransform.localScale = new Vector3(pop, pop, 1f);
             bigCountText.color = n <= 5 ? AmplifyShow.Red : Color.white;
             countRing.fillAmount = frac;
@@ -269,7 +295,11 @@ public class AmplifyScreenGraphics : MonoBehaviour
         countRing.fillMethod = Image.FillMethod.Radial360;
         countRing.fillOrigin = (int)Image.Origin360.Top;
         countRing.sprite = RingSprite();
-        bigCountText = Txt(root, "BigCount", 30, 262, W - 60, 236, 210, TextAnchor.MiddleCenter, Color.white);
+        // the number lives in the square that fits INSIDE the ring's inner circle (ring stroke starts at 86% of
+        // the radius), so even "20" at its biggest pop never touches or crosses the ring
+        const float ringR = 125f, inner = ringR * 0.86f;
+        float side = inner * 2f / Mathf.Sqrt(2f) * 0.94f / CountPop;           // ~142 / pop
+        bigCountText = Txt(root, "BigCount", W * 0.5f - side * 0.5f, 380f - side * 0.5f, side, side, 140, TextAnchor.MiddleCenter, Color.white);
         CentrePivot(bigCountText);
 
         winText = Txt(root, "Win", 30, 250, W - 60, 250, 220, TextAnchor.MiddleCenter, Color.white);

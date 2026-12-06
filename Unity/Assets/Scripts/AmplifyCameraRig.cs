@@ -11,10 +11,14 @@ using UnityEngine.UI;
 ///   Q = switch Arena / Broadcast view
 ///   J = zoom into the centre screen of the board (the overview feed fills the frame and the overview
 ///       orbit moves in close to the ring). J again pulls back out.
-///   Z = Wide   X = Ringside   C = Upper bowl   V = Broadcast angle   N = Board close-up   K = auto-cut on / off
+///   1 = Wide   2 = Ringside   3 = Upper bowl   4 = Broadcast angle   5 = Board close-up   K = auto-cut on / off
+///   Board close-up: the screens fill the top of the frame (no dark band above) with the match underneath.
+///   (Unity and TouchDesigner use completely separate keys, so a key pressed in the wrong window does nothing.)
 ///
 /// Auto-cut (broadcast view only): steps to the next preset every cutEvery seconds during CHALLENGE (2)
-/// and COUNTDOWN (4). RETURN (5) and FINALE (6) cut to Wide. Pressing a preset key restarts the timer.
+/// only, never to the Board zoom. AMBIENT (3) cuts to Wide and holds it through the COUNTDOWN (4); at 6.5 s left the
+/// camera zooms into the board, arriving as the numbers turn red at 5.
+/// RETURN (5) and FINALE (6) cut to Wide. Pressing a preset key restarts the timer.
 /// </summary>
 public class AmplifyCameraRig : MonoBehaviour
 {
@@ -39,11 +43,11 @@ public class AmplifyCameraRig : MonoBehaviour
     /// <summary>Shots framed so the centre-hung board is either whole (top not cut off) or fully out of frame.</summary>
     public static Preset[] DefaultPresets() => new[]
     {
-        new Preset { name = "Wide",       key = 'Z', position = new Vector3(0f, 11f, -29f),  lookAt = new Vector3(0f, 8.2f, 0f) },
-        new Preset { name = "Ringside",   key = 'X', position = new Vector3(-4f, 5f, -14f),  lookAt = new Vector3(0f, 1.2f, 0f) },
-        new Preset { name = "Upper bowl", key = 'C', position = new Vector3(0f, 8f, -40f),   lookAt = new Vector3(0f, 3f, 5f) },
-        new Preset { name = "Broadcast",  key = 'V', position = new Vector3(31f, 7.5f, -21f), lookAt = new Vector3(0f, 8f, 0f) },
-        new Preset { name = "Board",      key = 'N', position = new Vector3(0f, 13.5f, -22.5f), lookAt = new Vector3(0f, 15.2f, -10.8f) },   // board fills ~90% of the width
+        new Preset { name = "Wide",       key = '1', position = new Vector3(0f, 11f, -29f),  lookAt = new Vector3(0f, 8.2f, 0f) },
+        new Preset { name = "Ringside",   key = '2', position = new Vector3(-4f, 5f, -14f),  lookAt = new Vector3(0f, 1.2f, 0f) },
+        new Preset { name = "Upper bowl", key = '3', position = new Vector3(0f, 8f, -40f),   lookAt = new Vector3(0f, 3f, 5f) },
+        new Preset { name = "Broadcast",  key = '4', position = new Vector3(31f, 7.5f, -21f), lookAt = new Vector3(0f, 8f, 0f) },
+        new Preset { name = "Board",      key = '5', position = new Vector3(0f, 14.5f, -22.5f), lookAt = new Vector3(0f, 10f, 0f) },   // zoomed into the screens (top of frame), match underneath
     };
 
     public static Preset DefaultArenaSeat() =>
@@ -65,6 +69,10 @@ public class AmplifyCameraRig : MonoBehaviour
     [Header("Motion")]
     public float moveTime = 1.5f;
     public bool snapToFirstOnStart = true;
+
+    [Header("Countdown finish")]
+    [Tooltip("In the last N seconds of the countdown, auto-cut zooms into the board (Board shot) and holds it until the return.")]
+    public float boardZoomLastSeconds = 6.5f;   // the 1.5 s camera move lands just as the numbers turn red at 5
 
     [Header("Auto-cut")]
     public bool autoCut = true;
@@ -95,6 +103,34 @@ public class AmplifyCameraRig : MonoBehaviour
         if (rx == null) rx = FindAnyObjectByType<CrowdOscReceiver>();
         if (hud == null) hud = FindAnyObjectByType<AmplifyHud>();
         if (presets == null || presets.Length == 0) { enabled = false; return; }
+        // scenes saved with the old letter keys (Z X C V N clashed with TouchDesigner's keys) move to 1-5
+        foreach (var p in presets)
+        {
+            if (p == null) continue;
+            switch (char.ToUpperInvariant(p.key))
+            {
+                case 'Z': p.key = '1'; break;
+                case 'X': p.key = '2'; break;
+                case 'C': p.key = '3'; break;
+                case 'V': p.key = '4'; break;
+                case 'N': p.key = '5'; break;
+            }
+        }
+        if (Mathf.Approximately(boardZoomLastSeconds, 8f) || Mathf.Approximately(boardZoomLastSeconds, 3f))
+            boardZoomLastSeconds = 6.5f;                                    // earlier defaults
+        // older saved scenes: drop the short-lived Fill shot, and give the Board shot its new framing
+        presets = System.Array.FindAll(presets, x => x != null && x.name != "Fill");
+        foreach (var p in presets)
+            if (p.name == "Board" && ((p.position - new Vector3(0f, 13.5f, -22.5f)).sqrMagnitude < 0.01f
+                                   || (p.position - new Vector3(0f, 10f, -28f)).sqrMagnitude < 0.01f
+                                   || (p.position - new Vector3(0f, 15.5f, -26f)).sqrMagnitude < 0.01f))
+            {
+                var nb = System.Array.Find(DefaultPresets(), x => x.name == "Board");
+                p.position = nb.position; p.lookAt = nb.lookAt;
+            }
+        // the fan seat goes back to its original framing if a scene saved the short-lived reframe
+        if (arenaSeat == null || (arenaSeat.position - new Vector3(-11.5f, 5.6f, -29.9f)).sqrMagnitude < 0.01f)
+            arenaSeat = DefaultArenaSeat();
         if (snapToFirstOnStart)
         {
             transform.position = presets[0].position;
@@ -132,16 +168,25 @@ public class AmplifyCameraRig : MonoBehaviour
         if (stage != lastStage)
         {
             if (cutting && (stage == AmplifyShow.Return || stage == AmplifyShow.Finale)) GoTo(0);   // payoff on the wide shot
+            if (cutting && stage == AmplifyShow.Ambient) GoTo(0);    // ambient + countdown: whole ring and audience (Wide), held
             cutTimer = 0f;
             lastStage = stage;
         }
-        if (cutting && (stage == AmplifyShow.Challenge || stage == AmplifyShow.Countdown))
+        // end of the countdown: zoom into the board and hold it (the screens show the final numbers)
+        bool boardHold = false;
+        if (cutting && stage == AmplifyShow.Countdown && AmplifyShow.PhaseRemaining(rx) <= boardZoomLastSeconds)
+        {
+            boardHold = true;
+            int bi = System.Array.FindIndex(presets, x => x != null && x.name == "Board");
+            if (bi >= 0 && current != bi) GoTo(bi);
+        }
+        if (cutting && !boardHold && stage == AmplifyShow.Challenge)          // shots only change during the challenge
         {
             cutTimer += Time.deltaTime;
             if (cutTimer >= cutEvery)
             {
                 cutTimer = 0f;
-                GoTo((current + 1) % presets.Length);
+                GoTo(NextCutIndex());
             }
         }
 
@@ -162,6 +207,17 @@ public class AmplifyCameraRig : MonoBehaviour
     /// place themselves for the destination shot at the moment of a cut, instead of chasing the move.</summary>
     public Vector3 TargetPosition => toPos;
     public Quaternion TargetRotation => toRot;
+
+    // next shot for auto-cut: cycles the presets but skips the Board zoom, which is kept for the end of the countdown
+    int NextCutIndex()
+    {
+        for (int step = 1; step <= presets.Length; step++)
+        {
+            int i = (current + step) % presets.Length;
+            if (presets[i] != null && presets[i].name != "Board") return i;
+        }
+        return current;
+    }
 
     // =====================================================================  views
 
