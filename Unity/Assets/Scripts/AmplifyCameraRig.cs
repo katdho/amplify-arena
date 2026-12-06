@@ -158,6 +158,11 @@ public class AmplifyCameraRig : MonoBehaviour
         UpdateZoomOverlay();
     }
 
+    /// <summary>Where the camera is heading (equals the current pose when it is not moving). Lets overlays
+    /// place themselves for the destination shot at the moment of a cut, instead of chasing the move.</summary>
+    public Vector3 TargetPosition => toPos;
+    public Quaternion TargetRotation => toRot;
+
     // =====================================================================  views
 
     public void SetView(View v)

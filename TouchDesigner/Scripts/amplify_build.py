@@ -164,7 +164,7 @@ COMP_PATH = '__COMP_PATH__'
 CHANNELS = ['level', 'low', 'mid', 'high', 'peak', 'mood', 'energy', 'phase', 'arc',
             'secA', 'secB', 'secC', 'secD', 'time', 'finale', 'stage',
             'remaining', 'winner', 'flood', 'accel', 'scoreA', 'scoreB', 'scoreC', 'scoreD', 'db',
-            'matchtime', 'phrem', 'phlen']
+            'matchtime', 'phrem', 'phlen', 'monfade']
 
 OSC_MAP = {
     'level': '/crowd/level', 'low': '/crowd/low', 'mid': '/crowd/mid', 'high': '/crowd/high',
@@ -228,6 +228,7 @@ def reset():
         live_e=[0.0] * 4, brk_e=[0.0] * 4, winner=-1,
         rms_sm=0.0, db=-100.0,
         match_t=None, live_since=0.0, breaks_done=0, prev_ph='', ph_rem=0.0, ph_len=0.0,
+        fade_t=-999.0, monfade=1.0,
         boost=[0.0, 0.0, 0.0, 0.0], next_boost=0.0, boost_idx=0,
         mood=0.5, phase=0.0,
         fin=0.0, fin_prev=False,
@@ -270,6 +271,7 @@ def startbreak():
     S['brk_e'] = [0.0] * 4
     S['winner'] = -1
     S['breaks_done'] += 1
+    S['fade_t'] = now_t()                            # the restarted crowd loop fades back in (no hard audio cut)
     try:
         comp.op('audio_file').par.cuepulse.pulse()   # restart the crowd loop in sync with the break
     except Exception as e:
@@ -628,6 +630,17 @@ def step():
                 else:
                     restartmatch()                   # demo loop: the next match starts from Match Start Time
 
+    # ---- 4c. smooth audio hand-off into the break ----
+    # The crowd loop restarts at the commercial-in cue. Fade the speakers out over the last PRE_FADE s of the
+    # match (we know when the automatic break comes) and back in over POST_FADE s, instead of a hard cut.
+    PRE_FADE, POST_FADE = 0.8, 1.6
+    pre = 1.0
+    next_is_break = S['breaks_done'] == 0 or not bool(P.Loopmatch.eval())   # (otherwise the match just restarts)
+    if ph == 'live' and S['ph_len'] > 0.0 and next_is_break:
+        pre = clamp01(S['ph_rem'] / PRE_FADE)
+    post = clamp01((T - S['fade_t']) / POST_FADE)
+    S['monfade'] = 0.15 + 0.85 * smooth(min(pre, post))      # never fully silent: a dip, not a gap
+
     # ---- 5. mood: 1 = babyface (bright)  0 = heel (red/glitch) ----
     mode = str(P.Moodmode.eval())
     if mode == 'manual':
@@ -715,6 +728,7 @@ def step():
         'scoreA': scores[0], 'scoreB': scores[1], 'scoreC': scores[2], 'scoreD': scores[3],
         'db': S['db'],
         'matchtime': S['match_t'], 'phrem': S['ph_rem'], 'phlen': S['ph_len'],
+        'monfade': S['monfade'],
     }
     S['out'] = out
 
@@ -1206,7 +1220,8 @@ def build():
 
     a_out = mk(audiodeviceoutCHOP, 'audio_monitor', -500, 450)
     a_sel.outputConnectors[0].connect(a_out)
-    setp(a_out, 'volume', expr="parent().par.Monitorvol")
+    # speaker volume x the engine's fade (soft audio hand-off at the commercial-in cue)
+    setp(a_out, 'volume', expr="parent().par.Monitorvol * (op('out_vals')['monfade'].eval() if op('out_vals') is not None and op('out_vals')['monfade'] is not None else 1.0)")
     setp(a_out, 'active', expr="parent().par.Monitor")
 
     # ------------------------------------------------ filter-bank analysis (primary)
@@ -1252,7 +1267,8 @@ def build():
     vals = mk(constantCHOP, 'out_vals', 200, 225)
     chans = ['level', 'low', 'mid', 'high', 'peak', 'mood', 'energy', 'phase', 'arc',
              'secA', 'secB', 'secC', 'secD', 'time', 'finale', 'stage',
-             'remaining', 'winner', 'flood', 'accel', 'scoreA', 'scoreB', 'scoreC', 'scoreD', 'db']
+             'remaining', 'winner', 'flood', 'accel', 'scoreA', 'scoreB', 'scoreC', 'scoreD', 'db',
+             'matchtime', 'phrem', 'phlen', 'monfade']
     for (pn, pv), n in zip(const_pars(vals, len(chans)), chans):
         if pn is None or pv is None:
             warn('out_vals: could not find name/value parameters for channel "%s"' % n)

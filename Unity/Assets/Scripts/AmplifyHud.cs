@@ -63,6 +63,10 @@ public class AmplifyHud : MonoBehaviour
 
     int lastStage = -1;
     float phaseAlpha = 1f;
+    CanvasGroup pipGroup;
+    RectTransform pipRT;
+    bool pipWanted;
+    float pipAlpha;
     float lastPeak, calloutT;
     bool hudVisible = true;
 
@@ -79,7 +83,7 @@ public class AmplifyHud : MonoBehaviour
         if (rx == null || root == null) return;
 
         if (AmplifyKeys.Down(toggleHudKey)) SetHudVisible(!hudVisible);
-        if (AmplifyKeys.Down(togglePipKey) && pipGO != null) { pipManual = true; pipGO.SetActive(!pipGO.activeSelf); }
+        if (AmplifyKeys.Down(togglePipKey) && pipGO != null) { pipManual = true; pipWanted = !pipWanted; }
 
         float dt = Time.unscaledDeltaTime;
 
@@ -91,7 +95,7 @@ public class AmplifyHud : MonoBehaviour
         if (stage != lastStage)
         {
             if (autoPipInBreak && !pipManual && pipGO != null)
-                pipGO.SetActive(AmplifyShow.InBreak(stage) || stage == AmplifyShow.Return);
+                pipWanted = AmplifyShow.InBreak(stage) || stage == AmplifyShow.Return;
             lastStage = stage;
             phaseText.text = AmplifyShow.StageNames[stage];
             phaseAlpha = 0f;
@@ -113,6 +117,16 @@ public class AmplifyHud : MonoBehaviour
             winText.text = "SECTION " + Letters[winner] + " WINS THE ARENA";
             winText.color = Color.Lerp(Color.white, Tints[winner], 0.7f);
         }
+        // picture-in-picture eases in / out (fade + short slide) instead of popping
+        if (pipGroup != null)
+        {
+            pipAlpha = Mathf.MoveTowards(pipAlpha, pipWanted ? 1f : 0f, dt / 0.5f);
+            float e = Mathf.SmoothStep(0f, 1f, pipAlpha);
+            pipGroup.alpha = e;
+            pipRT.anchoredPosition = new Vector2(-40f + (1f - e) * 60f, -40f);
+            pipGO.SetActive(pipAlpha > 0.001f);
+        }
+
         phaseAlpha = Mathf.MoveTowards(phaseAlpha, 1f, dt / 0.3f);
         SetAlpha(phaseText, phaseAlpha);
 
@@ -189,7 +203,9 @@ public class AmplifyHud : MonoBehaviour
         scaler.matchWidthOrHeight = 0.5f;
 
         // lower-third plate, bottom left
-        var panel = NewRect("Panel", root.transform, new Vector2(0f, 0f), new Vector2(40f, 40f), new Vector2(PanelW, PanelH));
+        // bottom-RIGHT at 75% size, so it stays clear of the phase banner at the bottom centre
+        var panel = NewRect("Panel", root.transform, new Vector2(1f, 0f), new Vector2(-30f, 30f), new Vector2(PanelW, PanelH));
+        panel.localScale = new Vector3(0.75f, 0.75f, 1f);
         var plate = panel.gameObject.AddComponent<Image>();
         plate.color = new Color(0f, 0f, 0f, 0.55f);
         plate.raycastTarget = false;
@@ -253,7 +269,8 @@ public class AmplifyHud : MonoBehaviour
         winGO.SetActive(false);
 
         // NO OSC warning, top left
-        var no = NewRect("NoOsc", root.transform, new Vector2(0f, 1f), new Vector2(40f, -230f), new Vector2(240f, 40f), false, new Vector2(0f, 1f));
+        var no = NewRect("NoOsc", root.transform, new Vector2(0f, 1f), new Vector2(40f, -40f),
+            new Vector2(240f, 40f), false, new Vector2(0f, 1f));
         noOscGO = no.gameObject;
         var dot = NewRect("Dot", no, new Vector2(0f, 0.5f), new Vector2(0f, 0f), new Vector2(22f, 22f), false, new Vector2(0f, 0.5f));
         var dotImg = dot.gameObject.AddComponent<Image>();
@@ -285,6 +302,11 @@ public class AmplifyHud : MonoBehaviour
             var tt = tagT.gameObject.AddComponent<Text>();
             ConfigText(tt, 28, TextAnchor.MiddleLeft, Color.white);
             tt.text = "ARENA ENERGY CAM";
+            pipGroup = pipGO.AddComponent<CanvasGroup>();
+            pipRT = pip;
+            pipWanted = startWithPip;
+            pipAlpha = startWithPip ? 1f : 0f;
+            pipGroup.alpha = pipAlpha;
             pipGO.SetActive(startWithPip);
         }
     }

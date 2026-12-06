@@ -67,6 +67,11 @@ public static class AmplifyShow
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     static void ResetStatics() { matchSeconds = 0f; matchFrame = -1; phaseStage = -1; phaseStart = 0f; }
 
+    // Keep running when another window (TouchDesigner, OBS) has focus, in the editor and in builds,
+    // whatever the Player setting says.
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    static void KeepRunningInBackground() { Application.runInBackground = true; }
+
     public static void SetMatchSeconds(float s) { matchSeconds = Mathf.Max(0f, s); }
 
     static void Tick(CrowdOscReceiver rx)

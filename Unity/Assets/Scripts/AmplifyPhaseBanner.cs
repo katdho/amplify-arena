@@ -2,7 +2,9 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// Top-left corner label for the demo video: says plainly which PHASE the show is in, in BOTH views.
+/// Demo-video label at the BOTTOM CENTRE, lined up with the ARENA rather than the screen: it follows where the
+/// ring is in the current camera shot (smoothly, clamped to stay on screen). The LIVE tag and the
+/// commercial-break banner share the spot: the banner grows upward and outward from the tag. says plainly which PHASE the show is in, in BOTH views.
 /// (Match status and match time are on the board's left screen, so the banner does not repeat them.)
 ///   LIVE
 ///   COMMERCIAL IN  (flash) → COMMERCIAL BREAK   + phase + time left in it, a one-line description, and a 5-step strip
@@ -19,9 +21,22 @@ public class AmplifyPhaseBanner : MonoBehaviour
     public bool visible = true;
     [Tooltip("Seconds the COMMERCIAL IN / OUT flash stays up.")]
     public float flashTime = 2.5f;
-    public Vector2 margin = new Vector2(28f, 28f);
+    [Tooltip("x = extra sideways shift, y = height above the bottom edge (used when Equal Gaps is off).")]
+    public Vector2 margin = new Vector2(0f, 28f);
+    [Tooltip("Show the small LIVE tag during the match. Off: the banner only appears for the commercial break.")]
+    public bool showLiveTag = false;
+    [Tooltip("Place the banner so the gap below it (to the screen edge) equals the gap above it (to the bottom of the ring).")]
+    public bool equalGaps = true;
+    [Tooltip("Smallest allowed gap to the bottom edge when the ring sits very low in the shot.")]
+    public float minGap = 12f;
+    [Tooltip("Centre the banner under the arena (the ring) as the camera moves. Off = centre of the screen.")]
+    public bool followArena = true;
+    [Tooltip("What to centre under. Empty = the object named 'Ring', else the world origin.")]
+    public Transform arenaCentre;
+    [Tooltip("Overall size of the banner (1 = original). It shrinks towards the bottom-left corner.")]
+    [Range(0.4f, 1.5f)] public float scale = 0.85f;
 
-    const float W = 720f;
+    const float W = 640f;
     static readonly string[] Steps = { "IN", "CHALLENGE", "AMBIENT", "COUNTDOWN", "OUT" };
 
     GameObject root;
@@ -30,7 +45,16 @@ public class AmplifyPhaseBanner : MonoBehaviour
     readonly Image[] stepBars = new Image[5];
     readonly Text[] stepLabels = new Text[5];
     GameObject stepRow;
-    RectTransform headRT;
+    RectTransform headRT, boxRT;
+    float curHeadW, curBoxH;
+    CanvasGroup boxGroup;
+    RectTransform rootRT;
+    float followX, followY;
+    Renderer[] ringRenderers;
+    AmplifyCameraRig rig;
+    bool atBottom;
+    float cornerFade = 1f;
+    const float FullH = 216f, HeadH = 72f;
     Font font;
 
     int lastStage = -1;
@@ -89,6 +113,8 @@ public class AmplifyPhaseBanner : MonoBehaviour
         dot.gameObject.SetActive(showDot);
         dot.color = new Color(AmplifyShow.Red.r, AmplifyShow.Red.g, AmplifyShow.Red.b, 0.55f + 0.45f * Mathf.Sin(t * 4f));
         headText.rectTransform.offsetMin = new Vector2(showDot ? 62f : 22f, 0f);
+        headText.rectTransform.offsetMax = new Vector2(showDot ? 0f : -22f, 0f);
+        headText.alignment = showDot ? TextAnchor.MiddleLeft : TextAnchor.MiddleCenter;   // centred headline
         float punch = flashing ? 1f + 0.06f * Mathf.Exp(-flashT * 3f) : 1f;      // small pop when a flash starts
         headRT.localScale = new Vector3(punch, punch, 1f);
 
@@ -107,7 +133,24 @@ public class AmplifyPhaseBanner : MonoBehaviour
         descText.text = desc;
         descBg.gameObject.SetActive(desc.Length > 0);
         float headW = flashing || sub.Length > 0 ? W : Mathf.Min(W, headText.preferredWidth + (showDot ? 90f : 50f));
-        headRT.sizeDelta = new Vector2(headW, headRT.sizeDelta.y);   // LIVE / FINALE: a compact tag
+        // ease the size changes (LIVE tag <-> full break banner) instead of snapping; the box masks its rows,
+        // so the break details slide up into view from behind the headline
+        // ---- visibility: during the match the banner is hidden (the board already says MATCH IN PROGRESS)
+        // unless Show Live Tag is on. It fades in with COMMERCIAL IN and fades out after BACK TO LIVE.
+        bool show = showLiveTag || stage != AmplifyShow.Live || flashing;
+        cornerFade = Mathf.MoveTowards(cornerFade, show ? 1f : 0f, Time.deltaTime / (show ? 0.25f : 0.4f));
+        boxGroup.alpha = Mathf.SmoothStep(0f, 1f, cornerFade);
+        if (cornerFade <= 0f) { curBoxH = HeadH; curHeadW = headW; }        // next appearance grows from the tag
+
+        float k = 1f - Mathf.Exp(-Time.deltaTime / 0.12f);
+        float targetH = atBottom && sub.Length > 0 ? FullH : HeadH;      // the top-left tag is always one row
+        curHeadW = curHeadW <= 0f ? headW : Mathf.Lerp(curHeadW, headW, k);
+        curBoxH = curBoxH <= 0f ? targetH : Mathf.Lerp(curBoxH, targetH, k);
+        headRT.sizeDelta = new Vector2(curHeadW, headRT.sizeDelta.y);   // LIVE / FINALE: a compact tag
+        headRT.anchoredPosition = new Vector2((W - curHeadW) * 0.5f, 0f);  // ...kept centred
+        FollowArena();
+        boxRT.localScale = new Vector3(scale, scale, 1f);
+        boxRT.sizeDelta = new Vector2(W, curBoxH);                         // only the visible rows
 
         // ---- break progress strip
         bool showSteps = AmplifyShow.InBreak(stage) || stage == AmplifyShow.Return;
@@ -127,6 +170,103 @@ public class AmplifyPhaseBanner : MonoBehaviour
 
     void Flash(string msg) { flashMsg = msg; flashT = 0f; }
 
+    // Placement is computed for the shot the camera is HEADING TO (AmplifyCameraRig's target pose), so at each
+    // cut / camera move the banner snaps straight to its final spot and then stays still: no visible nudging.
+    // Horizontal: centred under the arena centre. Vertical: the gap below the full banner (to the screen's bottom
+    // edge) equals the gap above it (to the lowest point of the ring). The full banner height is used even while
+    // it is growing, so the bottom edge never moves; the banner simply grows upward into its slot.
+    void FollowArena()
+    {
+        float bannerH = FullH * scale;
+        float yTarget = margin.y;
+        float target = 0f;
+        var cam = Camera.main;
+        if (cam != null)
+        {
+            // temporarily pose the camera at its destination for the projections, then put it back (same frame)
+            var t = cam.transform;
+            Vector3 p0 = t.position; Quaternion r0 = t.rotation;
+            if (rig != null) { t.position = rig.TargetPosition; t.rotation = rig.TargetRotation; }
+
+            // the ring as it APPEARS on screen: its lowest point and the middle of its visible left/right extent.
+            // (In angled close shots the ring's centre point is not the middle of what you see, so we use the
+            // visible extent; that is what reads as "centred under the arena".)
+            float ringBottom = 0f, ringMidX = 0f;
+            bool haveRing = false;
+            if (ringRenderers != null && ringRenderers.Length > 0)
+                haveRing = RingOnCanvas(cam, out ringBottom, out ringMidX);
+            if (equalGaps && haveRing)
+                yTarget = Mathf.Max(minGap, (ringBottom - bannerH) * 0.5f);   // ringBottom: canvas units up from the bottom edge
+            if (followArena)
+            {
+                if (haveRing) target = ringMidX;
+                else
+                {
+                    Vector3 world = arenaCentre != null ? arenaCentre.position : Vector3.zero;
+                    Vector3 sp = cam.WorldToScreenPoint(world);
+                    if (sp.z > 0f && RectTransformUtility.ScreenPointToLocalPointInRectangle(rootRT, new Vector2(sp.x, sp.y), null, out Vector2 local))
+                        target = local.x;
+                }
+            }
+
+            if (rig != null) { t.position = p0; t.rotation = r0; }
+        }
+        followY = yTarget;
+
+        float half = W * scale * 0.5f, room = rootRT.rect.width * 0.5f - half - 20f;
+        target = Mathf.Clamp(target, -room, room);                            // always fully on screen
+        followX = target;                                                     // snap: no gliding
+        boxRT.anchoredPosition = new Vector2(margin.x + followX, followY);
+    }
+
+    // The ring on screen (all its renderers' bounds, 8 corners projected): lowest point in canvas units up from
+    // the bottom edge, and the middle of its visible horizontal extent (clipped to the screen) relative to centre.
+    bool RingOnCanvas(Camera cam, out float bottom, out float midX)
+    {
+        bottom = 0f; midX = 0f;
+        bool any = false;
+        Bounds b = default;
+        foreach (var r in ringRenderers)
+        {
+            if (r == null) continue;
+            if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds);
+        }
+        if (!any) return false;
+        float minY = float.MaxValue, minX = float.MaxValue, maxX = float.MinValue;
+        float halfW = rootRT.rect.width * 0.5f, halfH = rootRT.rect.height * 0.5f;
+        Vector3 c = b.center, e = b.extents;
+        for (int i = 0; i < 8; i++)
+        {
+            var corner = c + new Vector3((i & 1) == 0 ? -e.x : e.x, (i & 2) == 0 ? -e.y : e.y, (i & 4) == 0 ? -e.z : e.z);
+            Vector3 sp = cam.WorldToScreenPoint(corner);
+            if (sp.z <= 0f) continue;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(rootRT, new Vector2(sp.x, sp.y), null, out Vector2 local)) continue;
+            minY = Mathf.Min(minY, local.y + halfH);
+            minX = Mathf.Min(minX, local.x);
+            maxX = Mathf.Max(maxX, local.x);
+        }
+        if (minY == float.MaxValue) return false;
+        bottom = minY;
+        midX = (Mathf.Clamp(minX, -halfW, halfW) + Mathf.Clamp(maxX, -halfW, halfW)) * 0.5f;   // visible part only
+        return true;
+    }
+
+    void PlaceCorner()
+    {
+        if (atBottom)
+        {
+            boxRT.anchorMin = boxRT.anchorMax = new Vector2(0.5f, 0f);   // bottom centre, grows upward
+            boxRT.pivot = new Vector2(0.5f, 0f);
+            boxRT.anchoredPosition = new Vector2(margin.x + followX, followY > 0f ? followY : margin.y);
+        }
+        else
+        {
+            boxRT.anchorMin = boxRT.anchorMax = new Vector2(0f, 1f);     // top-left
+            boxRT.pivot = new Vector2(0f, 1f);
+            boxRT.anchoredPosition = new Vector2(margin.x, -margin.y);
+        }
+    }
+
     // ------------------------------------------------------------------ construction
 
     void Build()
@@ -140,9 +280,19 @@ public class AmplifyPhaseBanner : MonoBehaviour
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = new Vector2(1920f, 1080f);
         scaler.matchWidthOrHeight = 0.5f;
-        var rootRT = root.GetComponent<RectTransform>();
+        rootRT = root.GetComponent<RectTransform>();
+        if (arenaCentre == null) { var ring = GameObject.Find("Ring"); if (ring != null) arenaCentre = ring.transform; }
+        if (arenaCentre != null) ringRenderers = arenaCentre.GetComponentsInChildren<Renderer>(true);
+        rig = FindAnyObjectByType<AmplifyCameraRig>();
 
-        var box = Rect("Banner", rootRT, margin.x, margin.y, W, 220f);
+        // rows are laid out from the box's top, and Update sizes the box to the visible rows; PlaceCorner()
+        // pins it to the top-left (LIVE tag) or bottom-left (break banner)
+        var box = Rect("Banner", rootRT, margin.x, margin.y, W, HeadH);
+        boxRT = box;
+        box.gameObject.AddComponent<RectMask2D>();                        // rows outside the box are hidden
+        boxGroup = box.gameObject.AddComponent<CanvasGroup>();
+        atBottom = true;
+        PlaceCorner();
 
         headBg = Img("Head", box, 0f, 0f, W, 72f, AmplifyShow.Red);
         headRT = headBg.rectTransform;
@@ -153,8 +303,12 @@ public class AmplifyPhaseBanner : MonoBehaviour
 
         subBg = Img("Sub", box, 0f, 72f, W, 50f, new Color(0f, 0f, 0f, 0.8f));
         subText = Txt("Text", subBg.rectTransform, 22f, 0f, W - 30f, 50f, 34);
+        subText.alignment = TextAnchor.MiddleCenter;
+        subText.rectTransform.offsetMax = new Vector2(-22f, 0f);
         descBg = Img("Desc", box, 0f, 122f, W, 40f, new Color(0f, 0f, 0f, 0.65f));
-        descText = Txt("Text", descBg.rectTransform, 22f, 0f, W - 30f, 40f, 24);
+        descText = Txt("Text", descBg.rectTransform, 22f, 0f, W - 30f, 40f, 22);
+        descText.alignment = TextAnchor.MiddleCenter;
+        descText.rectTransform.offsetMax = new Vector2(-22f, 0f);
         descText.fontStyle = FontStyle.Normal;
 
         stepRow = new GameObject("Steps", typeof(RectTransform));

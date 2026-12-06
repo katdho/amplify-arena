@@ -42,7 +42,10 @@ public class AmplifyScreenGraphics : MonoBehaviour
     Font font;
     // left panel
     Text stageText, clockText, bigCountText, promptText, winText, liveText, sandboxTag, matchClockText, statusText, nextText;
-    Image topBar, liveDot, countRing, captionPlate;
+    Image topBar, liveDot, countRing, captionPlate, fadeVeil;
+    int lastStage = -1;
+    float sinceChange = 99f;
+    const float FadeOut = 0.35f, FadeIn = 0.5f;
     // right panel
     Text camLabelText;
     readonly Image[] fills = new Image[4];
@@ -160,6 +163,16 @@ public class AmplifyScreenGraphics : MonoBehaviour
 
         // the top bar takes the winner's colour during the flood, red otherwise
         topBar.color = Color.Lerp(AmplifyShow.Red, winTint, flood);
+
+        // ---- smooth hand-off between phases: the content dips out over the last moments of a timed phase
+        // (we know when it ends) and fades back in after the change, so the layout never switches in one frame
+        if (stage != lastStage) { lastStage = stage; sinceChange = 0f; }
+        sinceChange += Time.deltaTime;
+        float pre = 0f;
+        if (AmplifyShow.PhaseLength(rx) > 0f && phaseLeft < FadeOut) pre = 1f - phaseLeft / FadeOut;
+        float post = 1f - Mathf.Clamp01(sinceChange / FadeIn);
+        float dip = Mathf.SmoothStep(0f, 1f, Mathf.Max(pre, post));
+        fadeVeil.color = new Color(0.02f, 0.02f, 0.03f, dip);
     }
 
     // =====================================================================  right: energy cam + meters
@@ -271,6 +284,9 @@ public class AmplifyScreenGraphics : MonoBehaviour
 
         captionPlate = Img(root, "CaptionPlate", 0, H - 148, W, 148, new Color(0f, 0f, 0f, 0.9f));
         promptText = Txt(root, "Prompt", 30, H - 140, W - 60, 132, 66, TextAnchor.MiddleCenter, Color.white);
+
+        // transition veil over everything below the red bar (the bar itself stays, so the panel never goes blank)
+        fadeVeil = Img(root, "FadeVeil", 0, TopBarH, W, H - TopBarH, new Color(0.02f, 0.02f, 0.03f, 0f));
     }
 
     void BuildEnergy(RectTransform root)
